@@ -1249,7 +1249,7 @@ if (console) {
         }
 
         //check if -M and/or -L was used
-        if (msg[0] != '\0') {
+        if (msg && msg[0] != '\0') {
             //Add our message to the screen
             int msg_x = LINES/2;
             int msg_y = COLS/2 - strlen(msg)/2;

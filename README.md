@@ -4,7 +4,7 @@
 
 ## What we built
 
-- **Themes**: `matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`, `custom`. A config that still says `japan` loads as `matrix`.
+- **Themes**: `matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`, `cycle` (each time you close a plugin, the rain comes back in the next theme), `custom`. A config that still says `japan` loads as `matrix`.
 - **`glitchfall --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
 - **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.

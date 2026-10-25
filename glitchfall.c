@@ -86,6 +86,8 @@ static const cmatrix_theme_t themes[] = {
     {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 5},
     {"fire", "Red/orange gradient", COLOR_RED, 1, 0, 0, 0, 3},
     {"ice", "Blue/white + lambda", COLOR_BLUE, 0, 0, 0, 1, 4},
+    /* Keep cycle and custom last: theme_next() cycles through the rows before them */
+    {"cycle", "New theme after each plugin", COLOR_GREEN, 0, 1, 0, 0, 4},
     {"custom", "User-defined", -1, -1, -1, -1, -1, -1}
 };
 #define NUM_THEMES (sizeof(themes) / sizeof(themes[0]))
@@ -144,6 +146,9 @@ int classic = 0; /* Character set: 0 latin, 1 katakana (-c), 2 hex */
 int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
 char *theme_name = NULL; /* Active theme, passed to plugins */
+int cycle_theme = 0; /* "cycle" theme: next preset each time a plugin closes */
+int cycle_idx = 0;
+int quitting = 0;
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
 int cmd_pending = 0; /* Command key pressed, waiting for the second key */
 time_t cmd_since = 0;
@@ -188,6 +193,7 @@ static void config_apply(cmatrix_config_t *config);
 static void setup_interactive(void);
 static void setup_show_reminder(void);
 static void plugin_stop(void);
+static void theme_next(void);
 
 int va_system(char *str, ...) {
 
@@ -202,6 +208,7 @@ int va_system(char *str, ...) {
 
 /* What we do when we're all set to exit */
 void finish(void) {
+    quitting = 1;
     plugin_stop();
     curs_set(1);
     clear();
@@ -407,6 +414,29 @@ void resize_screen(void) {
     /* Do these because width may have changed... */
     clear();
     refresh();
+}
+
+/* Character range for the active character set */
+static void charset_init(void) {
+    if (classic == 1) {
+        /* Half-width kana characters. In the movie they are y-axis flipped, and
+         * they appear alongside latin characters and numerals, but this is the
+         * closest we can do with a standard unicode set and a single number
+         * range */
+        randmin = 0xff66;
+        highnum = 0xff9d;
+    } else if (classic == 2) {
+        /* Hex digits; rand_char() picks them, the range only sets odds */
+        randmin = '0';
+        highnum = 'F';
+    } else if (console || xwindow) {
+        randmin = 166;
+        highnum = 217;
+    } else {
+        randmin = 33;
+        highnum = 123;
+    }
+    randnum = highnum - randmin;
 }
 
 /* A random character from the active character set */
@@ -744,6 +774,7 @@ static int config_save(const cmatrix_config_t *config) {
 static void config_apply(cmatrix_config_t *config) {
     /* If theme is set and not "custom", apply theme defaults first */
     if (config->theme_name) { free(theme_name); theme_name = strdup(config->theme_name); }
+    cycle_theme = config->theme_name && strcmp(config->theme_name, "cycle") == 0;
     if (config->theme_name && strcmp(config->theme_name, "custom") != 0) {
         for (int i = 0; i < NUM_THEMES; i++) {
             if (strcmp(themes[i].name, config->theme_name) == 0) {
@@ -1096,6 +1127,7 @@ static void plugin_stop(void) {
     pl.pid = -1;
     pl.in_fd = pl.out_fd = -1;
     clear();
+    if (cycle_theme && !quitting) theme_next();
 }
 
 static void plugin_start(int idx) {
@@ -1304,6 +1336,26 @@ static void plugin_draw(void) {
     for (int i = 0; i < ntext; i++)
         put_centered(LINES - ntext + i, 0, COLS, pl.text[i]);
     attroff(COLOR_PAIR(mcolor));
+}
+
+/* cycle theme: switch the rain to the next preset theme */
+static void theme_next(void) {
+    int presets = NUM_THEMES - 2; /* Everything before cycle and custom */
+    const cmatrix_theme_t *th;
+    char text[48];
+
+    cycle_idx = (cycle_idx + 1) % presets;
+    th = &themes[cycle_idx];
+    update = th->update_delay;
+    mcolor = th->color;
+    bold = th->bold;
+    classic = th->classic;
+    rainbow = th->rainbow;
+    lambda = th->lambda;
+    charset_init();
+    var_init();
+    snprintf(text, sizeof(text), "theme: %s", th->name);
+    flash_msg(text);
 }
 
 static void plugin_toggle(int idx) {
@@ -1681,26 +1733,7 @@ if (console) {
         }
     }
 
-    /* Set up values for random number generation */
-    if (classic == 1) {
-        /* Half-width kana characters. In the movie they are y-axis flipped, and
-         * they appear alongside latin characters and numerals, but this is the
-         * closest we can do with a standard unicode set and a single number
-         * range */
-        randmin = 0xff66;
-        highnum = 0xff9d;
-    } else if (classic == 2) {
-        /* Hex digits; rand_char() picks them, the range only sets odds */
-        randmin = '0';
-        highnum = 'F';
-    } else if (console || xwindow) {
-        randmin = 166;
-        highnum = 217;
-    } else {
-        randmin = 33;
-        highnum = 123;
-    }
-    randnum = highnum - randmin;
+    charset_init();
 
     var_init();
     plugin_scan();

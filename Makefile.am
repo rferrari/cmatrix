@@ -4,9 +4,11 @@ cmatrix_SOURCES = cmatrix.c
 man_MANS = cmatrix.1
 
 # Run cmatrix from build directory
-.PHONY: start
+.PHONY: start build
 start: cmatrix
 	@./cmatrix
+
+build: cmatrix
 
 if MATRIX_FONTS
 BUILD_FONTS = 1

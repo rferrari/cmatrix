@@ -136,6 +136,7 @@ int randmin = 0;
 int pause_val = 0;
 int classic = 0;
 int changes = 0;
+int adaptive = 1; /* Slow down / thin out with system load */
 char *msg = NULL;
 char *tty = NULL;
 
@@ -162,6 +163,7 @@ typedef struct {
     int xwindow_mode;
     int oldstyle;
     int lock_mode;
+    int adaptive;
     char *message;
     char *theme_name;
 } cmatrix_config_t;
@@ -228,8 +230,9 @@ void c_die(char *msg, ...) {
 }
 
 void usage(void) {
-    printf(" Usage: cmatrix -[abBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup]\n");
+    printf(" Usage: cmatrix -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup]\n");
     printf(" -a: Asynchronous scroll\n");
+    printf(" -A: Disable adaptive mode (slow down under CPU load, fewer characters under memory pressure)\n");
     printf(" -b: Bold characters on\n");
     printf(" -B: All bold characters (overrides -b)\n");
     printf(" -c: Use Japanese characters as seen in the original matrix. Requires appropriate fonts\n");
@@ -392,6 +395,66 @@ void resize_screen(void) {
     refresh();
 }
 
+/* Adaptive mode: system load, sampled at most once a second (Linux /proc only) */
+static double load_cpu = 0.0;   /* Smoothed busy fraction of all CPUs, 0..1 */
+static double load_avail = 1.0; /* MemAvailable / MemTotal, 0..1 */
+
+static void load_sample(void) {
+#ifdef __linux__
+    static unsigned long long prev_idle = 0, prev_total = 0;
+    static time_t last = 0;
+    time_t now = time(NULL);
+    if (!adaptive || now == last) return;
+    last = now;
+
+    FILE *f = fopen("/proc/stat", "r");
+    if (f) {
+        unsigned long long v[8] = {0};
+        if (fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+                   &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) >= 4) {
+            unsigned long long idle = v[3] + v[4], total = 0;
+            for (int k = 0; k < 8; k++) total += v[k];
+            if (prev_total && total > prev_total) {
+                double busy = 1.0 - (double) (idle - prev_idle) / (total - prev_total);
+                load_cpu = 0.7 * load_cpu + 0.3 * busy;
+            }
+            prev_idle = idle;
+            prev_total = total;
+        }
+        fclose(f);
+    }
+
+    f = fopen("/proc/meminfo", "r");
+    if (f) {
+        char line[128];
+        long mem_total = 0, mem_avail = -1;
+        while (fgets(line, sizeof(line), f)) {
+            sscanf(line, "MemTotal: %ld kB", &mem_total);
+            sscanf(line, "MemAvailable: %ld kB", &mem_avail);
+        }
+        fclose(f);
+        if (mem_total > 0 && mem_avail >= 0) load_avail = (double) mem_avail / mem_total;
+    }
+#endif
+#ifdef ADAPT_FAKE_AVAIL
+    load_avail = ADAPT_FAKE_AVAIL;
+#endif
+}
+
+/* Frame delay multiplier: 1 while CPU busy <= 10%, rising to 4 at 100% */
+static double load_cpu_factor(void) {
+    if (!adaptive || load_cpu <= 0.10) return 1.0;
+    return 1.0 + 3.0 * (load_cpu - 0.10) / 0.90;
+}
+
+/* Share of new streams allowed: 1 while >= 25% RAM available, down to 0.3 at <= 5% */
+static int load_spawn_ok(void) {
+    double density = 1.0;
+    if (adaptive && load_avail < 0.25)
+        density = load_avail <= 0.05 ? 0.3 : 0.3 + 0.7 * (load_avail - 0.05) / 0.20;
+    return rand() % 1000 < (int) (density * 1000);
+}
+
 /* Minimal TOML parser for config */
 typedef enum { TOML_STR, TOML_INT, TOML_BOOL } toml_type_t;
 typedef struct { toml_type_t type; char *s; long i; int b; } toml_val_t;
@@ -427,7 +490,11 @@ static toml_kv_t* toml_parse(const char *path) {
     } fclose(f); return head;
 }
 
-static toml_val_t* toml_get(toml_kv_t *t, const char *k) { for(;t;t=t->next) if(strcmp(t->k,k)==0) return t->v; return NULL; }
+/* config_save writes everything under [general], so bare keys also match "general.<key>" */
+static toml_val_t* toml_get(toml_kv_t *t, const char *k) {
+    for(;t;t=t->next) if(strcmp(t->k,k)==0 || (strncmp(t->k,"general.",8)==0 && strcmp(t->k+8,k)==0)) return t->v;
+    return NULL;
+}
 static long toml_get_int(toml_kv_t *t, const char *k, long d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_INT?v->i:d; }
 static const char* toml_get_str(toml_kv_t *t, const char *k, const char *d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_STR?v->s:d; }
 static int toml_get_bool(toml_kv_t *t, const char *k, int d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_BOOL?v->b:d; }
@@ -478,6 +545,7 @@ static int config_load(cmatrix_config_t *config) {
             else if (strcmp(key, "xwindow_mode") == 0) config->xwindow_mode = atoi(value);
             else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
             else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
+            else if (strcmp(key, "adaptive") == 0) config->adaptive = atoi(value);
             else if (strcmp(key, "message") == 0) {
                 if (config->message) free(config->message);
                 config->message = strdup(value);
@@ -506,6 +574,7 @@ static int config_load(cmatrix_config_t *config) {
     config->xwindow_mode = toml_get_int(toml, "xwindow_mode", 0);
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
+    config->adaptive = toml_get_int(toml, "adaptive", 1);
     const char *msg = toml_get_str(toml, "message", NULL);
     if (msg) { if (config->message) free(config->message); config->message = strdup(msg); }
     const char *theme = toml_get_str(toml, "theme", "matrix");
@@ -542,6 +611,7 @@ static int config_save(const cmatrix_config_t *config) {
     toml_write_int(f, "xwindow_mode", config->xwindow_mode);
     toml_write_int(f, "oldstyle", config->oldstyle);
     toml_write_int(f, "lock_mode", config->lock_mode);
+    toml_write_int(f, "adaptive", config->adaptive);
     if (config->message) toml_write_str(f, "message", config->message);
     if (config->theme_name) toml_write_str(f, "theme", config->theme_name);
     else toml_write_str(f, "theme", "matrix");
@@ -580,12 +650,31 @@ static void config_apply(cmatrix_config_t *config) {
     if (config->xwindow_mode >= 0) xwindow = config->xwindow_mode;
     if (config->oldstyle >= 0) oldstyle = config->oldstyle;
     if (config->lock_mode >= 0) lock = config->lock_mode;
+    if (config->adaptive >= 0) adaptive = config->adaptive;
     if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
 }
 
 /* Interactive setup with theme selection */
+/* Setup uses plain stdio, so make sure the tty is in cooked mode. A previous
+ * run killed before endwin() leaves -icrnl (Enter never ends the line),
+ * -onlcr (staircase output) and -echo behind. */
+static void setup_sane_tty(void) {
+#ifdef HAVE_TERMIOS_H
+    struct termios t;
+    if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) != 0)
+        return;
+    t.c_iflag |= ICRNL;
+    t.c_iflag &= ~(INLCR | IGNCR);
+    t.c_oflag |= OPOST | ONLCR;
+    t.c_lflag |= ICANON | ECHO | ECHOE | ISIG;
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+#endif
+}
+
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
+    config.adaptive = 1;
+    setup_sane_tty();
     config_load(&config);
     
     if (config.update_delay == 0) config.update_delay = 4;
@@ -689,6 +778,7 @@ int main(int argc, char *argv[]) {
 
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
+    saved_config.adaptive = 1;
     config_load(&saved_config);
     config_apply(&saved_config);
 
@@ -704,7 +794,7 @@ int main(int argc, char *argv[]) {
     int option_index = 0;
     /* Many thanks to morph- (morph@jmss.com) for this getopt patch */
     opterr = 0;
-    while ((optchr = getopt_long(argc, argv, "abBcfhlLnrosmxkVM:u:C:t:S", long_options, &option_index)) != EOF) {
+    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:S", long_options, &option_index)) != EOF) {
         switch (optchr) {
         case 'S':
             do_setup = 1;
@@ -748,6 +838,9 @@ int main(int argc, char *argv[]) {
             break;
         case 'c':
             classic = 1;
+            break;
+        case 'A':
+            adaptive = 0;
             break;
         case 'f':
             force = 1;
@@ -969,6 +1062,8 @@ if (console) {
 #ifdef _WIN32
                 case 3: /* Ctrl-C. Fall through */
 #endif
+                case '\r': /* Enter (nonl() delivers CR). Fall through */
+                case '\n': /* Fall through */
                 case 'q':
                     if (lock != 1)
                         finish();
@@ -1034,6 +1129,9 @@ if (console) {
                     mcolor = COLOR_WHITE;
                     rainbow = 0;
                     break;
+                case 'A':
+                    adaptive = !adaptive;
+                    break;
                 case 'p':
                 case 'P':
                     pause_val = (pause_val == 0)?1:0;
@@ -1064,7 +1162,9 @@ if (console) {
                             /* Random number to determine whether head of next column
                                of chars has a white 'head' on it. */
 
-                            if (((int) rand() % 3) == 1) {
+                            if (!load_spawn_ok()) {
+                                matrix[0][j].val = ' ';
+                            } else if (((int) rand() % 3) == 1) {
                                 matrix[0][j].val = 0;
                             } else {
                                 matrix[0][j].val = (int) rand() % randnum + randmin;
@@ -1083,8 +1183,11 @@ if (console) {
                         spaces[j]--;
                     } else if (matrix[0][j].val == -1
                         && matrix[1][j].val == ' ') {
-                        length[j] = (int) rand() % (LINES - 3) + 3;
-                        matrix[0][j].val = (int) rand() % randnum + randmin;
+                        /* Under memory pressure, skip some new streams */
+                        if (load_spawn_ok()) {
+                            length[j] = (int) rand() % (LINES - 3) + 3;
+                            matrix[0][j].val = (int) rand() % randnum + randmin;
+                        }
 
                         spaces[j] = (int) rand() % LINES + 1;
                     }
@@ -1273,7 +1376,11 @@ if (console) {
                 addch(' ');
         }
 
-        napms(update * 10);
+        load_sample();
+        int delay = update * 10;
+        if (load_cpu_factor() > 1.0)
+            delay = (int) ((delay < 10 ? 10 : delay) * load_cpu_factor());
+        napms(delay);
     }
     finish();
 }

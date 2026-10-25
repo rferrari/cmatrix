@@ -1,3 +1,56 @@
+# Dev
+
+This is a fork of [abishekvashok/cmatrix](https://github.com/abishekvashok/cmatrix) (GPL-3.0). The original README follows below, unchanged.
+
+## What we built
+
+- **Themes**: `matrix`, `hacker`, `neon`, `retro`, `japan` (half-width katakana), `ghost`, `fire`, `ice`, `custom`.
+- **`cmatrix --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
+- **Config file**: `~/.config/cmatrix/cmatrix.toml`, under `[general]`. An old `cmatrix.conf` is migrated automatically. Command-line flags override the file.
+- **Enter quits**, the same as `q`.
+- **Adaptive mode** (on by default, Linux only):
+  - Once a second it reads system CPU usage from `/proc/stat` and available memory from `/proc/meminfo`.
+  - **CPU**: full speed while all CPUs together are at most 10% busy. Above that the frame delay grows steadily, up to 4× slower at 100%.
+  - **Memory**: all characters while at least 25% of RAM is available. Below that, fewer new streams start, down to 30% of the usual number at 5% available or less. Streams already falling finish normally, so the screen thins out gradually.
+  - To turn it off: `-A`, the `A` key while running, or `adaptive = 0` in the config.
+
+## Resource usage
+
+cmatrix **does not use the GPU**. It is a plain ncurses program that runs on the CPU and writes text to the terminal. Your terminal emulator draws that text, and kitty, for example, renders with OpenGL on the GPU. Fewer frames and characters from cmatrix also mean less GPU work for the terminal.
+
+Measured on the japan theme in a pseudo-terminal, 4-second samples:
+
+| Terminal size | Delay | CPU (one core) | Memory (RSS) | Output to terminal |
+|---|---|---|---|---|
+| 24×80 | default (40 ms) | 1.2% | 3.2 MiB | 54 KiB/s |
+| 50×200 | default | 3.2% | 3.9 MiB | 115 KiB/s |
+| 100×400 | default | 5.5% | 6.5 MiB | 199 KiB/s |
+| 50×200 | `-u 2` | 5.2% | 3.8 MiB | 238 KiB/s |
+| 100×400 | `-u 0` | 99% | 6.5 MiB | 7.7 MiB/s |
+
+Adaptive mode, 50×200:
+
+| Condition | Output to terminal |
+|---|---|
+| Idle machine | 117 KiB/s |
+| All CPUs busy | 35 KiB/s (115 KiB/s with `-A`) |
+| 5% RAM available (simulated) | about 40% of the normal number of characters |
+
+cmatrix's own memory use is fixed by the terminal size. Drawing fewer characters cuts CPU, terminal and GPU work, but it barely changes cmatrix's RAM.
+
+## Build
+
+```sh
+autoreconf -i && ./configure
+make
+make start        # run ./cmatrix from the source tree
+./cmatrix --setup
+```
+
+---
+
+# Original README
+
 <h1 align="center">CMatrix</h1>
 
 <h3 align="center"> Matrix like effect in your terminal </h3>

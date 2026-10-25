@@ -8,6 +8,7 @@
 - **`glitchfall --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
 - **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.
+- **Command key** (default `ctrl+g`): press it, then a second key. `?` shows the command list, `q` quits, Esc cancels. Pick your own key in `--setup` by pressing it. Setup refuses keys that are already taken (terminal keys like `ctrl+c`, `ctrl+z` or `ctrl+s`, or glitchfall's own keys) and says what each one does. If nothing arrives, something outside glitchfall, like herdr, tmux or kitty, is catching the key. Saved as `command_key = "ctrl+g"`.
 - **Adaptive mode** (on by default, Linux only):
   - Once a second it reads system CPU usage from `/proc/stat` and available memory from `/proc/meminfo`.
   - **CPU**: full speed while all CPUs together are at most 10% busy. Above that the frame delay grows steadily, up to 4× slower at 100%.

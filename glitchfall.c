@@ -139,6 +139,10 @@ int pause_val = 0;
 int classic = 0;
 int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
+int command_key = 7; /* Ctrl+G: prefix for two-key commands */
+int cmd_pending = 0; /* Command key pressed, waiting for the second key */
+time_t cmd_since = 0;
+time_t help_until = 0; /* Command help box shown until this time */
 char *msg = NULL;
 char *tty = NULL;
 
@@ -166,6 +170,7 @@ typedef struct {
     int oldstyle;
     int lock_mode;
     int adaptive;
+    int command_key;
     char *message;
     char *theme_name;
 } cmatrix_config_t;
@@ -457,19 +462,76 @@ static int load_spawn_ok(void) {
     return rand() % 1000 < (int) (density * 1000);
 }
 
+/* Command key names: "ctrl+g" style, or a single printable character */
+static int cmdkey_parse(const char *s) {
+    if (strncasecmp(s, "ctrl+", 5) == 0 && s[5] && !s[6]) {
+        int c = toupper((unsigned char) s[5]);
+        if (c >= '@' && c <= '_') return c & 0x1f;
+    }
+    if (s[0] && !s[1] && isgraph((unsigned char) s[0])) return s[0];
+    return -1;
+}
+
+static const char *cmdkey_name(int k, char *buf, size_t size) {
+    if (k >= 0 && k < 32) snprintf(buf, size, "ctrl+%c", tolower(k + '@'));
+    else snprintf(buf, size, "%c", k);
+    return buf;
+}
+
+/* What a key already does, or NULL if it is free for the command key */
+static const char *cmdkey_in_use(int k) {
+#ifdef HAVE_TERMIOS_H
+    struct termios t;
+    if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &t) == 0) {
+        if (k == t.c_cc[VINTR]) return "terminal interrupt, quits glitchfall";
+        if (k == t.c_cc[VQUIT]) return "terminal quit signal, quits glitchfall";
+        if (k == t.c_cc[VSUSP]) return "terminal suspend, stops glitchfall";
+        if (k == t.c_cc[VSTOP]) return "terminal flow control, freezes the screen";
+        if (k == t.c_cc[VSTART]) return "terminal flow control, resumes the screen";
+    }
+#endif
+    if (k >= '0' && k <= '9') return "glitchfall: update speed";
+    switch (k) {
+    case 0:    return "NUL, not reliable";
+    case '\r':
+    case '\n': return "same code as Enter, quits glitchfall";
+    case '\t': return "same code as Tab";
+    case 8:
+    case 127:  return "same code as Backspace";
+    case 27:   return "same code as Esc, which starts Alt and arrow keys";
+    case 'q':  return "glitchfall: quit";
+    case 'a':  return "glitchfall: asynchronous scroll";
+    case 'b':
+    case 'B':
+    case 'n':  return "glitchfall: bold";
+    case 'L':  return "glitchfall: lock";
+    case 'r':  return "glitchfall: rainbow";
+    case 'm':  return "glitchfall: lambda";
+    case 'A':  return "glitchfall: adaptive mode";
+    case 'p':
+    case 'P':  return "glitchfall: pause";
+    case '!': case '@': case '#': case '$':
+    case '%': case '^': case '&':
+               return "glitchfall: color";
+    }
+    return NULL;
+}
+
 /* Minimal TOML parser for config */
 typedef enum { TOML_STR, TOML_INT, TOML_BOOL } toml_type_t;
 typedef struct { toml_type_t type; char *s; long i; int b; } toml_val_t;
 typedef struct toml_kv { char *k; toml_val_t *v; struct toml_kv *next; } toml_kv_t;
 
-static void toml_trim(char *s) {
-    while (*s && isspace(*s)) s++;
-    char *e = s + strlen(s) - 1;
-    while (e > s && isspace(*e)) *e-- = '\0';
+/* Trim in place; returns the first non-space character */
+static char *toml_trim(char *s) {
+    while (*s && isspace((unsigned char) *s)) s++;
+    char *e = s + strlen(s);
+    while (e > s && isspace((unsigned char) e[-1])) *--e = '\0';
+    return s;
 }
 
 static toml_val_t* toml_parse_val(char *s) {
-    toml_trim(s);
+    s = toml_trim(s);
     toml_val_t *v = calloc(1, sizeof(toml_val_t));
     if (*s == '"') { v->type = TOML_STR; v->s = strdup(++s); v->s[strlen(v->s)-1] = 0; }
     else if (strcmp(s, "true")==0 || strcmp(s, "false")==0) { v->type = TOML_BOOL; v->b = (s[0]=='t'); }
@@ -481,11 +543,11 @@ static toml_kv_t* toml_parse(const char *path) {
     FILE *f = fopen(path, "r"); if (!f) return NULL;
     toml_kv_t *head = NULL, *tail = NULL; char line[1024], sec[256] = "";
     while (fgets(line, sizeof(line), f)) {
-        toml_trim(line); if (!*line || *line=='#') continue;
-        if (*line=='[') { char *e=strchr(line,']'); if(e){*e=0; strcpy(sec,line+1);} continue; }
-        char *eq = strchr(line,'='); if(!eq) continue; *eq=0;
-        char key[512]; toml_trim(line);
-        snprintf(key,sizeof(key),"%s%s%s",sec,*sec?".":"",line);
+        char *ln = toml_trim(line); if (!*ln || *ln=='#') continue;
+        if (*ln=='[') { char *e=strchr(ln,']'); if(e){*e=0; snprintf(sec,sizeof(sec),"%s",ln+1);} continue; }
+        char *eq = strchr(ln,'='); if(!eq) continue; *eq=0;
+        char key[512];
+        snprintf(key,sizeof(key),"%s%s%s",sec,*sec?".":"",toml_trim(ln));
         toml_val_t *v = toml_parse_val(eq+1);
         toml_kv_t *kv = calloc(1,sizeof(toml_kv_t)); kv->k=strdup(key); kv->v=v;
         if(!head) head=tail=kv; else { tail->next=kv; tail=kv; }
@@ -513,13 +575,24 @@ static void config_get_path(char *buf, size_t size) {
     else snprintf(buf, size, "./%s", CONFIG_FILE);
 }
 
+/* Create ~/.config and ~/.config/glitchfall if missing */
+static void config_mkdir(void) {
+    const char *home = getenv("HOME");
+    char dir[PATH_MAX];
+    if (!home) return;
+    snprintf(dir, sizeof(dir), "%s/.config", home);
+    mkdir(dir, 0755);
+    snprintf(dir, sizeof(dir), "%s/%s", home, CONFIG_DIR);
+    mkdir(dir, 0755);
+}
+
 /* Copy config from the pre-rename ~/.config/cmatrix if glitchfall has none yet */
 static void config_migrate_from_cmatrix(void) {
     const char *home = getenv("HOME");
     if (!home) return;
     const char *names[] = {CONFIG_FILE, CONFIG_LEGACY_FILE};
     const char *old_names[] = {"cmatrix.toml", CONFIG_LEGACY_FILE};
-    char path[PATH_MAX], old[PATH_MAX], dir[PATH_MAX];
+    char path[PATH_MAX], old[PATH_MAX];
     struct stat st;
     for (int i = 0; i < 2; i++)
         if (snprintf(path, sizeof(path), "%s/%s/%s", home, CONFIG_DIR, names[i]), stat(path, &st) == 0)
@@ -528,9 +601,8 @@ static void config_migrate_from_cmatrix(void) {
         snprintf(old, sizeof(old), "%s/%s/%s", home, CMATRIX_CONFIG_DIR, old_names[i]);
         FILE *in = fopen(old, "r");
         if (!in) continue;
-        snprintf(dir, sizeof(dir), "%s/%s", home, CONFIG_DIR);
-        mkdir(dir, 0755);
-        snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+        config_mkdir();
+        snprintf(path, sizeof(path), "%s/%s/%s", home, CONFIG_DIR, names[i]);
         FILE *out = fopen(path, "w");
         if (out) {
             char buf[4096];
@@ -578,6 +650,7 @@ static int config_load(cmatrix_config_t *config) {
             else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
             else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
             else if (strcmp(key, "adaptive") == 0) config->adaptive = atoi(value);
+            else if (strcmp(key, "command_key") == 0 && cmdkey_parse(value) >= 0) config->command_key = cmdkey_parse(value);
             else if (strcmp(key, "message") == 0) {
                 if (config->message) free(config->message);
                 config->message = strdup(value);
@@ -607,6 +680,8 @@ static int config_load(cmatrix_config_t *config) {
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
     config->adaptive = toml_get_int(toml, "adaptive", 1);
+    int ck = cmdkey_parse(toml_get_str(toml, "command_key", "ctrl+g"));
+    config->command_key = ck >= 0 ? ck : 7;
     const char *msg = toml_get_str(toml, "message", NULL);
     if (msg) { if (config->message) free(config->message); config->message = strdup(msg); }
     const char *theme = toml_get_str(toml, "theme", "matrix");
@@ -622,10 +697,7 @@ static int config_save(const cmatrix_config_t *config) {
     char path[PATH_MAX];
     config_get_path(path, sizeof(path));
     
-    char dir[PATH_MAX];
-    const char *home = getenv("HOME");
-    if (home) { snprintf(dir, sizeof(dir), "%s/%s", home, CONFIG_DIR); mkdir(dir, 0755); }
-    
+    config_mkdir();
     FILE *f = fopen(path, "w"); if (!f) return 0;
     
     fprintf(f, "# glitchfall configuration\n# Generated by glitchfall --setup\n\n");
@@ -644,6 +716,8 @@ static int config_save(const cmatrix_config_t *config) {
     toml_write_int(f, "oldstyle", config->oldstyle);
     toml_write_int(f, "lock_mode", config->lock_mode);
     toml_write_int(f, "adaptive", config->adaptive);
+    char kname[16];
+    toml_write_str(f, "command_key", cmdkey_name(config->command_key, kname, sizeof(kname)));
     if (config->message) toml_write_str(f, "message", config->message);
     if (config->theme_name) toml_write_str(f, "theme", config->theme_name);
     else toml_write_str(f, "theme", "matrix");
@@ -683,6 +757,7 @@ static void config_apply(cmatrix_config_t *config) {
     if (config->oldstyle >= 0) oldstyle = config->oldstyle;
     if (config->lock_mode >= 0) lock = config->lock_mode;
     if (config->adaptive >= 0) adaptive = config->adaptive;
+    if (config->command_key > 0) command_key = config->command_key;
     if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
 }
 
@@ -703,9 +778,68 @@ static void setup_sane_tty(void) {
 #endif
 }
 
+/* Read one raw keypress for the command key prompt.
+ * Returns the key, -1 on timeout, -2 for a multi-byte key (Alt, arrows, F-keys),
+ * -3 when stdin is not a terminal. */
+static int setup_read_key(void) {
+#ifdef HAVE_TERMIOS_H
+    struct termios old, raw;
+    if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &old) != 0) return -3;
+    raw = old;
+    raw.c_lflag &= ~(ICANON | ECHO | ISIG);
+    raw.c_iflag &= ~(IXON | ICRNL);
+    raw.c_cc[VMIN] = 0;
+    raw.c_cc[VTIME] = 150; /* 15 s */
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    unsigned char buf[8];
+    ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+    tcsetattr(STDIN_FILENO, TCSANOW, &old);
+    if (n <= 0) return -1;
+    return n > 1 ? -2 : buf[0];
+#else
+    return -3;
+#endif
+}
+
+/* Ask for the two-key command prefix and refuse keys that are already taken */
+static void setup_command_key(cmatrix_config_t *config) {
+    char name[16];
+    cmdkey_name(config->command_key, name, sizeof(name));
+    printf("Command key [%s] (press it, Enter keeps): ", name);
+    for (int tries = 0; tries < 5; tries++) {
+        fflush(stdout);
+        int k = setup_read_key();
+        if (k == -3) { printf("\n"); return; }
+        if (k == '\r' || k == '\n') { printf("%s\n", name); return; }
+        if (k == -1) {
+            const char *outer = getenv("HERDR_ENV") ? " (herdr is running)"
+                              : getenv("TMUX") ? " (tmux is running)" : "";
+            printf("\n  Nothing arrived in 15 s. If you pressed it, something outside\n"
+                   "  glitchfall%s caught it. Keeping %s.\n", outer, name);
+            return;
+        }
+        if (k == -2) {
+            printf("\n  Alt, arrow and function keys aren't supported. Try a Ctrl key: ");
+            continue;
+        }
+        char got[16];
+        cmdkey_name(k, got, sizeof(got));
+        const char *used = cmdkey_in_use(k);
+        if (used) {
+            printf("%s\n  %s is taken (%s). Try another: ", got, got, used);
+            continue;
+        }
+        config->command_key = k;
+        printf("%s\n", got);
+        return;
+    }
+    printf("\n  Keeping %s.\n", name);
+}
+
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
+    config.command_key = 7;
     setup_sane_tty();
     config_load(&config);
     
@@ -787,7 +921,14 @@ static void setup_interactive(void) {
         }
     }
     
-    config_save(&config);
+    setup_command_key(&config);
+
+    if (!config_save(&config)) {
+        char path[PATH_MAX];
+        config_get_path(path, sizeof(path));
+        fprintf(stderr, "\nCouldn't save settings to %s: %s\n", path, strerror(errno));
+        exit(EXIT_FAILURE);
+    }
     printf("\nSettings saved! Run 'glitchfall' to start.\n");
     printf("Run 'glitchfall --setup' to change.\n\n");
     /* Config struct goes out of scope; OS reclaims memory on exit */
@@ -797,6 +938,76 @@ static void setup_interactive(void) {
 static void setup_show_reminder(void) {
     printf("\n=== glitchfall ===\n");
     printf("Run 'glitchfall --setup' to choose a theme or customize.\n\n");
+}
+
+/* Two-key commands: command key (default ctrl+g), then one of these */
+static const char *command_help[] = {
+    " glitchfall commands ",
+    "",
+    " ?   this help",
+    " q   quit",
+    " Esc cancel",
+};
+#define NUM_COMMAND_HELP (int) (sizeof(command_help) / sizeof(command_help[0]))
+
+static void command_run(int k) {
+    switch (k) {
+    case '?':
+    case 'h':
+        help_until = time(NULL) + 5;
+        break;
+    case 'q':
+        if (lock != 1)
+            finish();
+        break;
+    }
+}
+
+/* Draw (or erase) a box of lines centered on the screen, in the theme color */
+static void draw_box(const char **lines, int n, int erase) {
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        if ((int) strlen(lines[i]) > w) w = strlen(lines[i]);
+    w += 2;
+    int top = (LINES - n - 2) / 2, left = (COLS - w - 2) / 2;
+    if (top < 0) top = 0;
+    if (left < 0) left = 0;
+    if (!erase) attron(COLOR_PAIR(mcolor) | A_BOLD);
+    for (int i = 0; i < n + 2; i++) {
+        move(top + i, left);
+        for (int x = 0; x < w + 2; x++) {
+            int edge_y = (i == 0 || i == n + 1), edge_x = (x == 0 || x == w + 1);
+            char c = ' ';
+            if (!erase && edge_y) c = edge_x ? '+' : '-';
+            else if (!erase && edge_x) c = '|';
+            else if (!erase && x >= 2 && x - 2 < (int) strlen(lines[i - 1])) c = lines[i - 1][x - 2];
+            addch(c);
+        }
+    }
+    if (!erase) attroff(COLOR_PAIR(mcolor) | A_BOLD);
+}
+
+/* Command key indicator and help box, drawn on top of the rain each frame */
+static void command_draw(void) {
+    static int pending_shown = 0, help_shown = 0;
+    time_t now = time(NULL);
+    char name[16], hint[48];
+
+    if (cmd_pending && now - cmd_since >= 2) cmd_pending = 0;
+    snprintf(hint, sizeof(hint), " %s: ? for help ", cmdkey_name(command_key, name, sizeof(name)));
+    if (cmd_pending || pending_shown) {
+        move(LINES - 1, COLS - (int) strlen(hint));
+        if (cmd_pending) attron(A_REVERSE | COLOR_PAIR(mcolor));
+        for (const char *c = hint; *c; c++) addch(cmd_pending ? *c : ' ');
+        if (cmd_pending) attroff(A_REVERSE | COLOR_PAIR(mcolor));
+        pending_shown = cmd_pending;
+    }
+
+    int help = now < help_until;
+    if (help || help_shown) {
+        draw_box(command_help, NUM_COMMAND_HELP, !help);
+        help_shown = help;
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -811,6 +1022,7 @@ int main(int argc, char *argv[]) {
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
     saved_config.adaptive = 1;
+    saved_config.command_key = 7;
     config_migrate_from_cmatrix();
     config_load(&saved_config);
     config_apply(&saved_config);
@@ -1090,6 +1302,12 @@ if (console) {
                 free(str);
 #endif
                 finish();
+            } else if (cmd_pending) {
+                cmd_pending = 0;
+                command_run(keypress);
+            } else if (keypress == command_key) {
+                cmd_pending = 1;
+                cmd_since = time(NULL);
             } else {
                 switch (keypress) {
 #ifdef _WIN32
@@ -1409,6 +1627,7 @@ if (console) {
                 addch(' ');
         }
 
+        command_draw();
         load_sample();
         int delay = update * 10;
         if (load_cpu_factor() > 1.0)

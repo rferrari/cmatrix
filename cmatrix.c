@@ -77,15 +77,15 @@ typedef struct {
 } cmatrix_theme_t;
 
 static const cmatrix_theme_t themes[] = {
-    {"matrix", "Classic green Matrix (default)", COLOR_GREEN, 0, 0, 0, 0, 4},
+    {"matrix", "Classic green", COLOR_GREEN, 0, 0, 0, 0, 4},
     {"hacker", "Bright green, bold, fast", COLOR_GREEN, 1, 0, 0, 0, 2},
-    {"neon", "Cyan/pink rainbow, lambda mode", COLOR_CYAN, 1, 0, 1, 1, 3},
+    {"neon", "Cyan/pink rainbow + lambda", COLOR_CYAN, 1, 0, 1, 1, 3},
     {"retro", "Amber monochrome, slow", COLOR_YELLOW, 0, 0, 0, 0, 6},
-    {"japan", "Japanese katakana, green", COLOR_GREEN, 0, 1, 0, 0, 4},
-    {"ghost", "White, semi-transparent look", COLOR_WHITE, 0, 0, 0, 0, 5},
+    {"japan", "Japanese katakana", COLOR_GREEN, 0, 1, 0, 0, 4},
+    {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 5},
     {"fire", "Red/orange gradient", COLOR_RED, 1, 0, 0, 0, 3},
-    {"ice", "Blue/white, lambda chars", COLOR_BLUE, 0, 0, 0, 1, 4},
-    {"custom", "User-defined settings", -1, -1, -1, -1, -1, -1}
+    {"ice", "Blue/white + lambda", COLOR_BLUE, 0, 0, 0, 1, 4},
+    {"custom", "User-defined", -1, -1, -1, -1, -1, -1}
 };
 #define NUM_THEMES (sizeof(themes) / sizeof(themes[0]))
 
@@ -597,7 +597,7 @@ static void setup_interactive(void) {
     /* Theme selection */
     printf("Available themes:\n");
     for (int i = 0; i < NUM_THEMES; i++) {
-        printf("  %d) %-8s - %s\n", i+1, themes[i].name, themes[i].description);
+        printf("  %d) %-8s %s\n", i+1, themes[i].name, themes[i].description);
     }
     int current_theme = 0;
     for (int i = 0; i < NUM_THEMES; i++) {
@@ -630,36 +630,35 @@ static void setup_interactive(void) {
         
         const char *colors[] = {"green","red","blue","white","yellow","cyan","magenta","black"};
         int color_vals[] = {COLOR_GREEN,COLOR_RED,COLOR_BLUE,COLOR_WHITE,COLOR_YELLOW,COLOR_CYAN,COLOR_MAGENTA,COLOR_BLACK};
-        printf("\nColor: green, red, blue, white, yellow, cyan, magenta, black\n");
+        printf("\nColor [%s]: ", colors[0]);
         int ci = 0; for(int i=0;i<8;i++) if(config.color==color_vals[i]){ci=i;break;}
-        printf("Color [%s]: ", colors[ci]);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
             input[strcspn(input,"\n")]=0;
             for(int i=0;i<8;i++) if(strcasecmp(input,colors[i])==0){config.color=color_vals[i];break;}
         }
         
-        printf("\nBold (0=off,1=on,2=all) [%d]: ", config.bold);
+        printf("Bold 0=off 1=on 2=all [%d]: ", config.bold);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.bold = atoi(input);
         
-        printf("\nJapanese (-c) (0/1) [%d]: ", config.classic);
+        printf("Japanese (-c) [%d]: ", config.classic);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.classic = atoi(input);
         
-        printf("\nRainbow (0/1) [%d]: ", config.rainbow);
-        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.rainbow = atoi(input);
+        printf("Rainbow [%d] Lambda [%d]: ", config.rainbow, config.lambda);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
+            config.rainbow = atoi(input);
+            if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.lambda = atoi(input);
+        }
         
-        printf("\nLambda (0/1) [%d]: ", config.lambda);
-        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.lambda = atoi(input);
+        printf("Screensaver [%d] Console [%d] X11 [%d]: ", config.screensaver, config.console_mode, config.xwindow_mode);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
+            config.screensaver = atoi(input);
+            if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
+                config.console_mode = atoi(input);
+                if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.xwindow_mode = atoi(input);
+            }
+        }
         
-        printf("\nScreensaver (0/1) [%d]: ", config.screensaver);
-        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.screensaver = atoi(input);
-        
-        printf("\nConsole mode (0/1) [%d]: ", config.console_mode);
-        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.console_mode = atoi(input);
-        
-        printf("\nX window mode (0/1) [%d]: ", config.xwindow_mode);
-        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.xwindow_mode = atoi(input);
-        
-        printf("\nCenter message [%s]: ", config.message?config.message:"");
+        printf("Center message [%s]: ", config.message?config.message:"");
         if (fgets(input, sizeof(input), stdin)) {
             input[strcspn(input,"\n")]=0;
             if(config.message)free(config.message);

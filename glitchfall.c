@@ -79,11 +79,10 @@ typedef struct {
 } cmatrix_theme_t;
 
 static const cmatrix_theme_t themes[] = {
-    {"matrix", "Classic green", COLOR_GREEN, 0, 0, 0, 0, 4},
-    {"hacker", "Bright green, bold, fast", COLOR_GREEN, 1, 0, 0, 0, 2},
+    {"matrix", "Green katakana, the film look", COLOR_GREEN, 0, 1, 0, 0, 4},
+    {"hacker", "Bold green hex dump, fast", COLOR_GREEN, 1, 2, 0, 0, 2},
     {"neon", "Cyan/pink rainbow + lambda", COLOR_CYAN, 1, 0, 1, 1, 3},
     {"retro", "Amber monochrome, slow", COLOR_YELLOW, 0, 0, 0, 0, 6},
-    {"japan", "Japanese katakana", COLOR_GREEN, 0, 1, 0, 0, 4},
     {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 5},
     {"fire", "Red/orange gradient", COLOR_RED, 1, 0, 0, 0, 3},
     {"ice", "Blue/white + lambda", COLOR_BLUE, 0, 0, 0, 1, 4},
@@ -136,7 +135,7 @@ int lambda = 0;
 int randnum = 0;
 int randmin = 0;
 int pause_val = 0;
-int classic = 0;
+int classic = 0; /* Character set: 0 latin, 1 katakana (-c), 2 hex */
 int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
@@ -400,6 +399,12 @@ void resize_screen(void) {
     /* Do these because width may have changed... */
     clear();
     refresh();
+}
+
+/* A random character from the active character set */
+static int rand_char(void) {
+    if (classic == 2) return "0123456789ABCDEF"[rand() % 16];
+    return (int) rand() % randnum + randmin;
 }
 
 /* Adaptive mode: system load, sampled at most once a second (Linux /proc only) */
@@ -685,6 +690,7 @@ static int config_load(cmatrix_config_t *config) {
     const char *msg = toml_get_str(toml, "message", NULL);
     if (msg) { if (config->message) free(config->message); config->message = strdup(msg); }
     const char *theme = toml_get_str(toml, "theme", "matrix");
+    if (strcmp(theme, "japan") == 0) theme = "matrix"; /* Merged into matrix */
     if (config->theme_name) free(config->theme_name);
     config->theme_name = strdup(theme);
     
@@ -854,7 +860,7 @@ static void setup_interactive(void) {
     for (int i = 0; i < NUM_THEMES; i++) {
         printf("  %d) %-8s %s\n", i+1, themes[i].name, themes[i].description);
     }
-    int current_theme = 0;
+    int current_theme = 1;
     for (int i = 0; i < NUM_THEMES; i++) {
         if (config.theme_name && strcmp(config.theme_name, themes[i].name) == 0) {
             current_theme = i + 1; break;
@@ -865,16 +871,20 @@ static void setup_interactive(void) {
     if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
         int choice = atoi(input);
         if (choice >= 1 && choice <= NUM_THEMES) {
-            if (config.theme_name) free(config.theme_name);
-            config.theme_name = strdup(themes[choice-1].name);
-            /* Apply theme defaults to config for preview */
-            config.update_delay = themes[choice-1].update_delay;
-            config.color = themes[choice-1].color;
-            config.bold = themes[choice-1].bold;
-            config.classic = themes[choice-1].classic;
-            config.rainbow = themes[choice-1].rainbow;
-            config.lambda = themes[choice-1].lambda;
+            current_theme = choice;
         }
+    }
+    /* Preset themes define their look; custom keeps the saved values */
+    const cmatrix_theme_t *th = &themes[current_theme - 1];
+    if (config.theme_name) free(config.theme_name);
+    config.theme_name = strdup(th->name);
+    if (th->color >= 0) {
+        config.update_delay = th->update_delay;
+        config.color = th->color;
+        config.bold = th->bold;
+        config.classic = th->classic;
+        config.rainbow = th->rainbow;
+        config.lambda = th->lambda;
     }
     
     /* If custom theme, show detailed options */
@@ -895,7 +905,7 @@ static void setup_interactive(void) {
         printf("Bold 0=off 1=on 2=all [%d]: ", config.bold);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.bold = atoi(input);
         
-        printf("Japanese (-c) [%d]: ", config.classic);
+        printf("Characters 0=latin 1=katakana 2=hex [%d]: ", config.classic);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.classic = atoi(input);
         
         printf("Rainbow [%d] Lambda [%d]: ", config.rainbow, config.lambda);
@@ -1245,13 +1255,17 @@ if (console) {
     }
 
     /* Set up values for random number generation */
-    if (classic) {
+    if (classic == 1) {
         /* Half-width kana characters. In the movie they are y-axis flipped, and
          * they appear alongside latin characters and numerals, but this is the
          * closest we can do with a standard unicode set and a single number
          * range */
         randmin = 0xff66;
         highnum = 0xff9d;
+    } else if (classic == 2) {
+        /* Hex digits; rand_char() picks them, the range only sets odds */
+        randmin = '0';
+        highnum = 'F';
     } else if (console || xwindow) {
         randmin = 166;
         highnum = 217;
@@ -1418,14 +1432,14 @@ if (console) {
                             } else if (((int) rand() % 3) == 1) {
                                 matrix[0][j].val = 0;
                             } else {
-                                matrix[0][j].val = (int) rand() % randnum + randmin;
+                                matrix[0][j].val = rand_char();
                             }
                             spaces[j] = (int) rand() % LINES + 1;
                         }
                     } else if (random_val > highnum && matrix[1][j].val != 1) {
                         matrix[0][j].val = ' ';
                     } else {
-                        matrix[0][j].val = (int) rand() % randnum + randmin;
+                        matrix[0][j].val = rand_char();
                     }
 
                 } else { /* New style scrolling (default) */
@@ -1437,7 +1451,7 @@ if (console) {
                         /* Under memory pressure, skip some new streams */
                         if (load_spawn_ok()) {
                             length[j] = (int) rand() % (LINES - 3) + 3;
-                            matrix[0][j].val = (int) rand() % randnum + randmin;
+                            matrix[0][j].val = rand_char();
                         }
 
                         spaces[j] = (int) rand() % LINES + 1;
@@ -1465,7 +1479,7 @@ if (console) {
                             matrix[i][j].is_head = false;
                             if (changes) {
                                 if (rand() % 8 == 0)
-                                    matrix[i][j].val = (int) rand() % randnum + randmin;
+                                    matrix[i][j].val = rand_char();
                             }
                             i++;
                             y++;
@@ -1476,7 +1490,7 @@ if (console) {
                             continue;
                         }
 
-                        matrix[i][j].val = (int) rand() % randnum + randmin;
+                        matrix[i][j].val = rand_char();
                         matrix[i][j].is_head = true;
 
                         /* If we're at the top of the column and it's reached its

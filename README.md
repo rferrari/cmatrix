@@ -4,7 +4,7 @@
 
 ## What we built
 
-- **Themes**: `matrix`, `hacker`, `neon`, `retro`, `japan` (half-width katakana), `ghost`, `fire`, `ice`, `custom`.
+- **Themes**: `matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`, `custom`. A config that still says `japan` loads as `matrix`.
 - **`glitchfall --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
 - **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.
@@ -19,7 +19,7 @@
 
 glitchfall **does not use the GPU**. It is a plain ncurses program that runs on the CPU and writes text to the terminal. Your terminal emulator draws that text, and kitty, for example, renders with OpenGL on the GPU. Fewer frames and characters from glitchfall also mean less GPU work for the terminal.
 
-Measured on the japan theme in a pseudo-terminal, 4-second samples:
+Measured on the katakana look (now the `matrix` theme) in a pseudo-terminal, 4-second samples:
 
 | Terminal size | Delay | CPU (one core) | Memory (RSS) | Output to terminal |
 |---|---|---|---|---|

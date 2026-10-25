@@ -72,6 +72,14 @@ Add a message in the center of the screen
 .TP
 .I "\-t tty"
 Set tty to use
+.TP
+.I "\-R rows, \-\-rows rows"
+In a terminal taller than this, draw in an inline band of this many rows
+under the prompt instead of full screen (default 10, from max_rows in the
+config file; 0 means always full screen).
+.TP
+.I "\-P name, \-\-plugin name"
+Start with a plugin open, e.g. \-\-plugin sysmon.
 .SS KEYSTROKES
 The following keystrokes are available during execution (unavailable in
 \-s mode)

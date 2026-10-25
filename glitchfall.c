@@ -153,6 +153,8 @@ int pulse_theme = 0; /* "pulse" theme: look follows system load */
 double theme_density = 1.0; /* Share of columns allowed to start streams */
 int cycle_idx = 0;
 int quitting = 0;
+int max_rows = 10;   /* Taller terminals get an inline band this high; 0 = full screen */
+int banner_rows = 0; /* Height of the active inline band, 0 when full screen */
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
 int cmd_pending = 0; /* Command key pressed, waiting for the second key */
 time_t cmd_since = 0;
@@ -184,6 +186,7 @@ typedef struct {
     int oldstyle;
     int lock_mode;
     int adaptive;
+    int max_rows;
     int command_key;
     char *message;
     char *theme_name;
@@ -198,6 +201,8 @@ static void setup_interactive(void);
 static void setup_show_reminder(void);
 static void plugin_stop(void);
 static void theme_next(void);
+static void banner_end(void);
+static void banner_repaint(void);
 
 int va_system(char *str, ...) {
 
@@ -219,6 +224,7 @@ void finish(void) {
     refresh();
     resetty();
     endwin();
+    banner_end();
     if (console) {
 #ifdef HAVE_CONSOLECHARS
         va_system("consolechars -d");
@@ -239,6 +245,7 @@ void c_die(char *msg, ...) {
     refresh();
     resetty();
     endwin();
+    banner_end();
 
     if (console) {
 #ifdef HAVE_CONSOLECHARS
@@ -279,6 +286,7 @@ void usage(void) {
     printf(" -t [tty]: Set tty to use\n");
     printf(" --setup: Run interactive setup to configure default settings\n");
     printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
+    printf(" -R, --rows [n]: Draw in an inline band of n rows when the terminal is taller (default 10, 0 = full screen)\n");
 }
 
 void version(void) {
@@ -405,6 +413,11 @@ void resize_screen(void) {
     if (COLS < 10) {
         COLS = 10;
     }
+    if (banner_rows) {
+        /* Inline band: keep its height, follow the terminal's width */
+        if (LINES > max_rows) LINES = max_rows;
+        banner_rows = LINES;
+    }
 
 #ifdef HAVE_RESIZETERM
     resizeterm(LINES, COLS);
@@ -419,6 +432,7 @@ void resize_screen(void) {
     /* Do these because width may have changed... */
     clear();
     refresh();
+    if (banner_rows) banner_repaint();
 }
 
 /* Character range for the active character set */
@@ -574,6 +588,143 @@ static const char *cmdkey_in_use(int k) {
     return NULL;
 }
 
+/* Banner mode: when the terminal is taller than max_rows, glitchfall draws in
+ * a band of max_rows lines under the prompt instead of taking over the screen.
+ * ncurses renders off-screen (its output goes to /dev/null) and banner_flush()
+ * copies changed cells to the terminal, relative to the band's top-left corner
+ * saved with DECSC. */
+typedef struct { wchar_t ch; attr_t attr; short pair; } banner_cell_t;
+static banner_cell_t *banner_prev = NULL;
+static int banner_prev_cells = 0;
+#ifdef HAVE_TERMIOS_H
+static struct termios banner_saved_tty;
+#endif
+
+static void banner_out(const char *s, size_t n) {
+    while (n) {
+        ssize_t w = write(STDOUT_FILENO, s, n);
+        if (w <= 0) return;
+        s += w;
+        n -= w;
+    }
+}
+
+/* Forget what's on the terminal so the next flush redraws every cell */
+static void banner_repaint(void) {
+    free(banner_prev);
+    banner_prev_cells = LINES * COLS;
+    banner_prev = nmalloc(banner_prev_cells * sizeof(*banner_prev));
+    for (int i = 0; i < banner_prev_cells; i++) banner_prev[i].ch = (wchar_t) -1;
+}
+
+/* Reserve the band under the cursor, then open ncurses on /dev/null at the band's size */
+static int banner_start(int rows, int cols) {
+#ifdef HAVE_TERMIOS_H
+    char buf[64];
+    FILE *null = fopen("/dev/null", "w");
+    if (!null || tcgetattr(STDIN_FILENO, &banner_saved_tty) != 0) return 0;
+
+    fflush(stdout);
+    for (int i = 0; i < rows; i++) banner_out("\n", 1);
+    banner_out(buf, snprintf(buf, sizeof(buf), "\033[%dA\r\0337\033[?25l", rows));
+
+    snprintf(buf, sizeof(buf), "%d", rows);
+    setenv("LINES", buf, 1);
+    snprintf(buf, sizeof(buf), "%d", cols);
+    setenv("COLUMNS", buf, 1);
+    SCREEN *scr = newterm(NULL, null, stdin);
+    unsetenv("LINES"); /* Don't leak into plugins */
+    unsetenv("COLUMNS");
+    if (!scr) return 0;
+    set_term(scr);
+
+    /* ncurses sets tty modes on its output (/dev/null), so set stdin ourselves */
+    struct termios t = banner_saved_tty;
+    t.c_lflag &= ~(ICANON | ECHO);
+    t.c_iflag &= ~(ICRNL | IXON);
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+
+    banner_rows = rows;
+    banner_repaint();
+    return 1;
+#else
+    (void) rows; (void) cols;
+    return 0;
+#endif
+}
+
+/* Copy cells that changed since the last flush to the terminal */
+static void banner_flush(void) {
+    static char out[65536];
+    size_t len = 0;
+    int cur_y = -1, cur_x = -1;
+    attr_t cur_attr = (attr_t) -1;
+    short cur_pair = -1;
+
+    if (!banner_rows) return;
+    if (banner_prev_cells != LINES * COLS) banner_repaint();
+    for (int y = 0; y < LINES; y++) {
+        for (int x = 0; x < COLS; x++) {
+            cchar_t cc;
+            wchar_t wch[CCHARW_MAX + 1];
+            attr_t attr;
+            short pair;
+            if (mvwin_wch(stdscr, y, x, &cc) == ERR || getcchar(&cc, wch, &attr, &pair, NULL) == ERR)
+                continue;
+            wchar_t ch = wch[0] ? wch[0] : L' ';
+            attr &= (A_BOLD | A_REVERSE);
+            banner_cell_t *p = &banner_prev[y * COLS + x];
+            if (p->ch == ch && p->attr == attr && p->pair == pair) continue;
+            p->ch = ch;
+            p->attr = attr;
+            p->pair = pair;
+
+            if (len > sizeof(out) - 64) { banner_out(out, len); len = 0; }
+            if (y != cur_y || x != cur_x) {
+                len += snprintf(out + len, sizeof(out) - len, "\0338");
+                if (y) len += snprintf(out + len, sizeof(out) - len, "\033[%dB", y);
+                if (x) len += snprintf(out + len, sizeof(out) - len, "\033[%dC", x);
+            }
+            if (attr != cur_attr || pair != cur_pair) {
+                short fg = -1, bg = -1;
+                if (pair > 0) pair_content(pair, &fg, &bg);
+                len += snprintf(out + len, sizeof(out) - len, "\033[0%s%s",
+                                attr & A_BOLD ? ";1" : "", attr & A_REVERSE ? ";7" : "");
+                if (fg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 30 + fg);
+                if (bg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 40 + bg);
+                out[len++] = 'm';
+                cur_attr = attr;
+                cur_pair = pair;
+            }
+            char mb[MB_LEN_MAX];
+            mbstate_t st;
+            memset(&st, 0, sizeof(st));
+            size_t n = wcrtomb(mb, ch, &st);
+            if (n == (size_t) -1) { mb[0] = '?'; n = 1; }
+            memcpy(out + len, mb, n);
+            len += n;
+            cur_y = y;
+            cur_x = x + 1;
+        }
+    }
+    if (len) {
+        len += snprintf(out + len, sizeof(out) - len, "\033[0m");
+        banner_out(out, len);
+    }
+}
+
+/* Clear the band and give the terminal back; the prompt continues at the band's top */
+static void banner_end(void) {
+    if (!banner_rows) return;
+    banner_rows = 0;
+    banner_out("\033[0m\0338\033[J\033[?25h", strlen("\033[0m\0338\033[J\033[?25h"));
+#ifdef HAVE_TERMIOS_H
+    tcsetattr(STDIN_FILENO, TCSANOW, &banner_saved_tty);
+#endif
+}
+
 /* Minimal TOML parser for config */
 typedef enum { TOML_STR, TOML_INT, TOML_BOOL } toml_type_t;
 typedef struct { toml_type_t type; char *s; long i; int b; } toml_val_t;
@@ -707,6 +858,7 @@ static int config_load(cmatrix_config_t *config) {
             else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
             else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
             else if (strcmp(key, "adaptive") == 0) config->adaptive = atoi(value);
+            else if (strcmp(key, "max_rows") == 0) config->max_rows = atoi(value);
             else if (strcmp(key, "command_key") == 0 && cmdkey_parse(value) >= 0) config->command_key = cmdkey_parse(value);
             else if (strcmp(key, "message") == 0) {
                 if (config->message) free(config->message);
@@ -737,6 +889,7 @@ static int config_load(cmatrix_config_t *config) {
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
     config->adaptive = toml_get_int(toml, "adaptive", 1);
+    config->max_rows = toml_get_int(toml, "max_rows", 10);
     int ck = cmdkey_parse(toml_get_str(toml, "command_key", "ctrl+g"));
     config->command_key = ck >= 0 ? ck : 7;
     const char *msg = toml_get_str(toml, "message", NULL);
@@ -774,6 +927,7 @@ static int config_save(const cmatrix_config_t *config) {
     toml_write_int(f, "oldstyle", config->oldstyle);
     toml_write_int(f, "lock_mode", config->lock_mode);
     toml_write_int(f, "adaptive", config->adaptive);
+    toml_write_int(f, "max_rows", config->max_rows);
     char kname[16];
     toml_write_str(f, "command_key", cmdkey_name(config->command_key, kname, sizeof(kname)));
     if (config->message) toml_write_str(f, "message", config->message);
@@ -821,6 +975,7 @@ static void config_apply(cmatrix_config_t *config) {
     if (config->oldstyle >= 0) oldstyle = config->oldstyle;
     if (config->lock_mode >= 0) lock = config->lock_mode;
     if (config->adaptive >= 0) adaptive = config->adaptive;
+    if (config->max_rows >= 0) max_rows = config->max_rows;
     if (config->command_key > 0) command_key = config->command_key;
     if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
 }
@@ -903,6 +1058,7 @@ static void setup_command_key(cmatrix_config_t *config) {
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
+    config.max_rows = 10;
     config.command_key = 7;
     setup_sane_tty();
     config_load(&config);
@@ -1563,6 +1719,7 @@ int main(int argc, char *argv[]) {
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
     saved_config.adaptive = 1;
+    saved_config.max_rows = 10;
     saved_config.command_key = 7;
     config_migrate_from_cmatrix();
     config_load(&saved_config);
@@ -1574,6 +1731,7 @@ int main(int argc, char *argv[]) {
     static struct option long_options[] = {
         {"setup", no_argument, 0, 'S'},
         {"plugin", required_argument, 0, 'P'},
+        {"rows", required_argument, 0, 'R'},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'V'},
         {0, 0, 0, 0}
@@ -1582,13 +1740,16 @@ int main(int argc, char *argv[]) {
     int option_index = 0;
     /* Many thanks to morph- (morph@jmss.com) for this getopt patch */
     opterr = 0;
-    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:SP:", long_options, &option_index)) != EOF) {
+    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:SP:R:", long_options, &option_index)) != EOF) {
         switch (optchr) {
         case 'S':
             do_setup = 1;
             break;
         case 'P':
             start_plugin = optarg;
+            break;
+        case 'R':
+            max_rows = atoi(optarg);
             break;
         case 's':
             screensaver = 1;
@@ -1725,8 +1886,17 @@ int main(int argc, char *argv[]) {
         if (ttyscr == NULL)
             exit(EXIT_FAILURE);
         set_term(ttyscr);
-    } else
-        initscr();
+    } else {
+        int rows = 0, cols = 0;
+#ifdef TIOCGWINSZ
+        struct winsize ws;
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) { rows = ws.ws_row; cols = ws.ws_col; }
+#endif
+        if (max_rows > 0 && max_rows < 5) max_rows = 5;
+        if (!(max_rows > 0 && rows > max_rows && !console && !xwindow
+              && isatty(STDIN_FILENO) && banner_start(max_rows, cols)))
+            initscr();
+    }
     savetty();
     nonl();
 #ifdef _WIN32
@@ -2072,6 +2242,10 @@ if (console) {
                         }
                     } else if (matrix[i][j].val == -1) {
                         addch(' ');
+                    } else if (matrix[i][j].val > 127) {
+                        /* Katakana: addch() would keep only the low byte */
+                        wchar_t head[2] = { matrix[i][j].val, 0 };
+                        addwstr(head);
                     } else {
                         addch(matrix[i][j].val);
                     }
@@ -2182,6 +2356,7 @@ if (console) {
 frame_done:
         command_draw();
         if (load_sample() && pulse_theme) pulse_update();
+        banner_flush();
         int delay = update * 10;
         if (load_cpu_factor() > 1.0)
             delay = (int) ((delay < 10 ? 10 : delay) * load_cpu_factor());

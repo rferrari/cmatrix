@@ -47,6 +47,13 @@
 #include <getopt.h>
 #endif
 
+#include <limits.h>
+
+/* Config file path */
+#define CONFIG_FILE "cmatrix.toml"
+#define CONFIG_DIR ".config/cmatrix"
+#define CONFIG_LEGACY_FILE "cmatrix.conf"
+
 #ifdef HAVE_NCURSES_H
 #include <ncurses.h>
 #else
@@ -56,6 +63,31 @@
 #include <curses.h>
 #endif
 #endif
+
+/* Theme presets - using ncurses color constants */
+typedef struct {
+    const char *name;
+    const char *description;
+    int color;
+    int bold;
+    int classic;
+    int rainbow;
+    int lambda;
+    int update_delay;
+} cmatrix_theme_t;
+
+static const cmatrix_theme_t themes[] = {
+    {"matrix", "Classic green Matrix (default)", COLOR_GREEN, 0, 0, 0, 0, 4},
+    {"hacker", "Bright green, bold, fast", COLOR_GREEN, 1, 0, 0, 0, 2},
+    {"neon", "Cyan/pink rainbow, lambda mode", COLOR_CYAN, 1, 0, 1, 1, 3},
+    {"retro", "Amber monochrome, slow", COLOR_YELLOW, 0, 0, 0, 0, 6},
+    {"japan", "Japanese katakana, green", COLOR_GREEN, 0, 1, 0, 0, 4},
+    {"ghost", "White, semi-transparent look", COLOR_WHITE, 0, 0, 0, 0, 5},
+    {"fire", "Red/orange gradient", COLOR_RED, 1, 0, 0, 0, 3},
+    {"ice", "Blue/white, lambda chars", COLOR_BLUE, 0, 0, 0, 1, 4},
+    {"custom", "User-defined settings", -1, -1, -1, -1, -1, -1}
+};
+#define NUM_THEMES (sizeof(themes) / sizeof(themes[0]))
 
 #ifdef HAVE_SYS_IOCTL_H
 #include <sys/ioctl.h>
@@ -71,6 +103,8 @@
 #include <termio.h>
 #endif
 
+#include <ctype.h>
+
 #ifdef __CYGWIN__
 #define TIOCSTI 0x5412
 #endif
@@ -85,6 +119,26 @@ typedef struct cmatrix {
 int console = 0;
 int xwindow = 0;
 int lock = 0;
+int screensaver = 0;
+int asynch = 0;
+int bold = 0;
+int force = 0;
+int firstcoldone = 0;
+int oldstyle = 0;
+int random_val = 0;
+int update = 4;
+int highnum = 0;
+int mcolor = COLOR_GREEN;
+int rainbow = 0;
+int lambda = 0;
+int randnum = 0;
+int randmin = 0;
+int pause_val = 0;
+int classic = 0;
+int changes = 0;
+char *msg = NULL;
+char *tty = NULL;
+
 cmatrix **matrix = (cmatrix **) NULL;
 int *length = NULL;  /* Length of cols in each line */
 int *spaces = NULL;  /* Spaces left to fill */
@@ -92,6 +146,33 @@ int *updates = NULL; /* What does this do again? */
 #ifndef _WIN32
 volatile sig_atomic_t signal_status = 0; /* Indicates a caught signal */
 #endif
+
+/* Config structure for saved preferences */
+typedef struct {
+    int update_delay;
+    int color;
+    int bold;
+    int classic;
+    int rainbow;
+    int lambda;
+    int changes;
+    int asynch;
+    int screensaver;
+    int console_mode;
+    int xwindow_mode;
+    int oldstyle;
+    int lock_mode;
+    char *message;
+    char *theme_name;
+} cmatrix_config_t;
+
+/* Function prototypes for config handling */
+static void config_get_path(char *buf, size_t size);
+static int config_load(cmatrix_config_t *config);
+static int config_save(const cmatrix_config_t *config);
+static void config_apply(cmatrix_config_t *config);
+static void setup_interactive(void);
+static void setup_show_reminder(void);
 
 int va_system(char *str, ...) {
 
@@ -147,7 +228,7 @@ void c_die(char *msg, ...) {
 }
 
 void usage(void) {
-    printf(" Usage: cmatrix -[abBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message]\n");
+    printf(" Usage: cmatrix -[abBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup]\n");
     printf(" -a: Asynchronous scroll\n");
     printf(" -b: Bold characters on\n");
     printf(" -B: All bold characters (overrides -b)\n");
@@ -168,6 +249,7 @@ void usage(void) {
     printf(" -m: lambda mode\n");
     printf(" -k: Characters change while scrolling. (Works without -o opt.)\n");
     printf(" -t [tty]: Set tty to use\n");
+    printf(" --setup: Run interactive setup to configure default settings\n");
 }
 
 void version(void) {
@@ -310,37 +392,324 @@ void resize_screen(void) {
     refresh();
 }
 
+/* Minimal TOML parser for config */
+typedef enum { TOML_STR, TOML_INT, TOML_BOOL } toml_type_t;
+typedef struct { toml_type_t type; char *s; long i; int b; } toml_val_t;
+typedef struct toml_kv { char *k; toml_val_t *v; struct toml_kv *next; } toml_kv_t;
+
+static void toml_trim(char *s) {
+    while (*s && isspace(*s)) s++;
+    char *e = s + strlen(s) - 1;
+    while (e > s && isspace(*e)) *e-- = '\0';
+}
+
+static toml_val_t* toml_parse_val(char *s) {
+    toml_trim(s);
+    toml_val_t *v = calloc(1, sizeof(toml_val_t));
+    if (*s == '"') { v->type = TOML_STR; v->s = strdup(++s); v->s[strlen(v->s)-1] = 0; }
+    else if (strcmp(s, "true")==0 || strcmp(s, "false")==0) { v->type = TOML_BOOL; v->b = (s[0]=='t'); }
+    else { v->type = TOML_INT; v->i = strtol(s, NULL, 10); }
+    return v;
+}
+
+static toml_kv_t* toml_parse(const char *path) {
+    FILE *f = fopen(path, "r"); if (!f) return NULL;
+    toml_kv_t *head = NULL, *tail = NULL; char line[1024], sec[256] = "";
+    while (fgets(line, sizeof(line), f)) {
+        toml_trim(line); if (!*line || *line=='#') continue;
+        if (*line=='[') { char *e=strchr(line,']'); if(e){*e=0; strcpy(sec,line+1);} continue; }
+        char *eq = strchr(line,'='); if(!eq) continue; *eq=0;
+        char key[512]; toml_trim(line);
+        snprintf(key,sizeof(key),"%s%s%s",sec,*sec?".":"",line);
+        toml_val_t *v = toml_parse_val(eq+1);
+        toml_kv_t *kv = calloc(1,sizeof(toml_kv_t)); kv->k=strdup(key); kv->v=v;
+        if(!head) head=tail=kv; else { tail->next=kv; tail=kv; }
+    } fclose(f); return head;
+}
+
+static toml_val_t* toml_get(toml_kv_t *t, const char *k) { for(;t;t=t->next) if(strcmp(t->k,k)==0) return t->v; return NULL; }
+static long toml_get_int(toml_kv_t *t, const char *k, long d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_INT?v->i:d; }
+static const char* toml_get_str(toml_kv_t *t, const char *k, const char *d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_STR?v->s:d; }
+static int toml_get_bool(toml_kv_t *t, const char *k, int d) { toml_val_t*v=toml_get(t,k); return v&&v->type==TOML_BOOL?v->b:d; }
+static void toml_free(toml_kv_t *t) { while(t){ toml_kv_t*n=t->next; free(t->k); if(t->v){ if(t->v->type==TOML_STR) free(t->v->s); free(t->v);} free(t); t=n; } }
+
+static void toml_write_int(FILE *f, const char *k, long v) { fprintf(f, "%s = %ld\n", k, v); }
+static void toml_write_str(FILE *f, const char *k, const char *v) { fprintf(f, "%s = \"%s\"\n", k, v); }
+static void toml_write_bool(FILE *f, const char *k, int v) { fprintf(f, "%s = %s\n", k, v?"true":"false"); }
+
+/* Get config file path */
+static void config_get_path(char *buf, size_t size) {
+    const char *home = getenv("HOME");
+    if (home) snprintf(buf, size, "%s/%s/%s", home, CONFIG_DIR, CONFIG_FILE);
+    else snprintf(buf, size, "./%s", CONFIG_FILE);
+}
+
+/* Load config from TOML file, with legacy key=value fallback */
+static int config_load(cmatrix_config_t *config) {
+    char path[PATH_MAX];
+    config_get_path(path, sizeof(path));
+    
+    toml_kv_t *toml = toml_parse(path);
+    if (!toml) {
+        /* Try legacy format */
+        char legacy[PATH_MAX];
+        const char *home = getenv("HOME");
+        if (home) snprintf(legacy, sizeof(legacy), "%s/%s/%s", home, CONFIG_DIR, CONFIG_LEGACY_FILE);
+        else snprintf(legacy, sizeof(legacy), "./%s", CONFIG_LEGACY_FILE);
+        
+        FILE *f = fopen(legacy, "r");
+        if (!f) return 0;
+        
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char *key = strtok(line, "=");
+            char *value = strtok(NULL, "\n");
+            if (!key || !value) continue;
+            if (strcmp(key, "update_delay") == 0) config->update_delay = atoi(value);
+            else if (strcmp(key, "color") == 0) config->color = atoi(value);
+            else if (strcmp(key, "bold") == 0) config->bold = atoi(value);
+            else if (strcmp(key, "classic") == 0) config->classic = atoi(value);
+            else if (strcmp(key, "rainbow") == 0) config->rainbow = atoi(value);
+            else if (strcmp(key, "lambda") == 0) config->lambda = atoi(value);
+            else if (strcmp(key, "changes") == 0) config->changes = atoi(value);
+            else if (strcmp(key, "asynch") == 0) config->asynch = atoi(value);
+            else if (strcmp(key, "screensaver") == 0) config->screensaver = atoi(value);
+            else if (strcmp(key, "console_mode") == 0) config->console_mode = atoi(value);
+            else if (strcmp(key, "xwindow_mode") == 0) config->xwindow_mode = atoi(value);
+            else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
+            else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
+            else if (strcmp(key, "message") == 0) {
+                if (config->message) free(config->message);
+                config->message = strdup(value);
+            }
+        }
+        fclose(f);
+        
+        /* Initialize theme_name for migration */
+        config->theme_name = NULL;
+        
+        /* Migrate to TOML */
+        config_save(config);
+        return 1;
+    }
+    
+    config->update_delay = toml_get_int(toml, "update_delay", 4);
+    config->color = toml_get_int(toml, "color", COLOR_GREEN);
+    config->bold = toml_get_int(toml, "bold", 0);
+    config->classic = toml_get_int(toml, "classic", 0);
+    config->rainbow = toml_get_int(toml, "rainbow", 0);
+    config->lambda = toml_get_int(toml, "lambda", 0);
+    config->changes = toml_get_int(toml, "changes", 0);
+    config->asynch = toml_get_int(toml, "asynch", 0);
+    config->screensaver = toml_get_int(toml, "screensaver", 0);
+    config->console_mode = toml_get_int(toml, "console_mode", 0);
+    config->xwindow_mode = toml_get_int(toml, "xwindow_mode", 0);
+    config->oldstyle = toml_get_int(toml, "oldstyle", 0);
+    config->lock_mode = toml_get_int(toml, "lock_mode", 0);
+    const char *msg = toml_get_str(toml, "message", NULL);
+    if (msg) { if (config->message) free(config->message); config->message = strdup(msg); }
+    const char *theme = toml_get_str(toml, "theme", "matrix");
+    if (config->theme_name) free(config->theme_name);
+    config->theme_name = strdup(theme);
+    
+    toml_free(toml);
+    return 1;
+}
+
+/* Save config to TOML file */
+static int config_save(const cmatrix_config_t *config) {
+    char path[PATH_MAX];
+    config_get_path(path, sizeof(path));
+    
+    char dir[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (home) { snprintf(dir, sizeof(dir), "%s/%s", home, CONFIG_DIR); mkdir(dir, 0755); }
+    
+    FILE *f = fopen(path, "w"); if (!f) return 0;
+    
+    fprintf(f, "# CMatrix configuration\n# Generated by cmatrix --setup\n\n");
+    fprintf(f, "[general]\n");
+    toml_write_int(f, "update_delay", config->update_delay);
+    toml_write_int(f, "color", config->color);
+    toml_write_int(f, "bold", config->bold);
+    toml_write_int(f, "classic", config->classic);
+    toml_write_int(f, "rainbow", config->rainbow);
+    toml_write_int(f, "lambda", config->lambda);
+    toml_write_int(f, "changes", config->changes);
+    toml_write_int(f, "asynch", config->asynch);
+    toml_write_int(f, "screensaver", config->screensaver);
+    toml_write_int(f, "console_mode", config->console_mode);
+    toml_write_int(f, "xwindow_mode", config->xwindow_mode);
+    toml_write_int(f, "oldstyle", config->oldstyle);
+    toml_write_int(f, "lock_mode", config->lock_mode);
+    if (config->message) toml_write_str(f, "message", config->message);
+    if (config->theme_name) toml_write_str(f, "theme", config->theme_name);
+    else toml_write_str(f, "theme", "matrix");
+    
+    fclose(f);
+    return 1;
+}
+
+/* Apply config to global variables */
+static void config_apply(cmatrix_config_t *config) {
+    /* If theme is set and not "custom", apply theme defaults first */
+    if (config->theme_name && strcmp(config->theme_name, "custom") != 0) {
+        for (int i = 0; i < NUM_THEMES; i++) {
+            if (strcmp(themes[i].name, config->theme_name) == 0) {
+                if (themes[i].update_delay >= 0) update = themes[i].update_delay;
+                if (themes[i].color >= 0) mcolor = themes[i].color;
+                if (themes[i].bold >= 0) bold = themes[i].bold;
+                if (themes[i].classic >= 0) classic = themes[i].classic;
+                if (themes[i].rainbow >= 0) rainbow = themes[i].rainbow;
+                if (themes[i].lambda >= 0) lambda = themes[i].lambda;
+                break;
+            }
+        }
+    }
+    /* Then override with explicit config values (if not -1) */
+    if (config->update_delay >= 0) update = config->update_delay;
+    if (config->color >= 0) mcolor = config->color;
+    if (config->bold >= 0) bold = config->bold;
+    if (config->classic >= 0) classic = config->classic;
+    if (config->rainbow >= 0) rainbow = config->rainbow;
+    if (config->lambda >= 0) lambda = config->lambda;
+    if (config->changes >= 0) changes = config->changes;
+    if (config->asynch >= 0) asynch = config->asynch;
+    if (config->screensaver >= 0) screensaver = config->screensaver;
+    if (config->console_mode >= 0) console = config->console_mode;
+    if (config->xwindow_mode >= 0) xwindow = config->xwindow_mode;
+    if (config->oldstyle >= 0) oldstyle = config->oldstyle;
+    if (config->lock_mode >= 0) lock = config->lock_mode;
+    if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
+}
+
+/* Interactive setup with theme selection */
+static void setup_interactive(void) {
+    cmatrix_config_t config = {0};
+    config_load(&config);
+    
+    if (config.update_delay == 0) config.update_delay = 4;
+    if (config.color == 0) config.color = COLOR_GREEN;
+    if (!config.theme_name) config.theme_name = strdup("matrix");
+    
+    printf("=== CMatrix Setup ===\n\n");
+    
+    /* Theme selection */
+    printf("Available themes:\n");
+    for (int i = 0; i < NUM_THEMES; i++) {
+        printf("  %d) %-8s - %s\n", i+1, themes[i].name, themes[i].description);
+    }
+    int current_theme = 0;
+    for (int i = 0; i < NUM_THEMES; i++) {
+        if (config.theme_name && strcmp(config.theme_name, themes[i].name) == 0) {
+            current_theme = i + 1; break;
+        }
+    }
+    printf("\nSelect theme (1-%d) [%d]: ", NUM_THEMES, current_theme);
+    char input[64];
+    if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
+        int choice = atoi(input);
+        if (choice >= 1 && choice <= NUM_THEMES) {
+            if (config.theme_name) free(config.theme_name);
+            config.theme_name = strdup(themes[choice-1].name);
+            /* Apply theme defaults to config for preview */
+            config.update_delay = themes[choice-1].update_delay;
+            config.color = themes[choice-1].color;
+            config.bold = themes[choice-1].bold;
+            config.classic = themes[choice-1].classic;
+            config.rainbow = themes[choice-1].rainbow;
+            config.lambda = themes[choice-1].lambda;
+        }
+    }
+    
+    /* If custom theme, show detailed options */
+    if (config.theme_name && strcmp(config.theme_name, "custom") == 0) {
+        printf("\n--- Custom theme settings ---\n");
+        printf("Update delay (0-10) [%d]: ", config.update_delay);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.update_delay = atoi(input);
+        
+        const char *colors[] = {"green","red","blue","white","yellow","cyan","magenta","black"};
+        int color_vals[] = {COLOR_GREEN,COLOR_RED,COLOR_BLUE,COLOR_WHITE,COLOR_YELLOW,COLOR_CYAN,COLOR_MAGENTA,COLOR_BLACK};
+        printf("\nColor: green, red, blue, white, yellow, cyan, magenta, black\n");
+        int ci = 0; for(int i=0;i<8;i++) if(config.color==color_vals[i]){ci=i;break;}
+        printf("Color [%s]: ", colors[ci]);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') {
+            input[strcspn(input,"\n")]=0;
+            for(int i=0;i<8;i++) if(strcasecmp(input,colors[i])==0){config.color=color_vals[i];break;}
+        }
+        
+        printf("\nBold (0=off,1=on,2=all) [%d]: ", config.bold);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.bold = atoi(input);
+        
+        printf("\nJapanese (-c) (0/1) [%d]: ", config.classic);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.classic = atoi(input);
+        
+        printf("\nRainbow (0/1) [%d]: ", config.rainbow);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.rainbow = atoi(input);
+        
+        printf("\nLambda (0/1) [%d]: ", config.lambda);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.lambda = atoi(input);
+        
+        printf("\nScreensaver (0/1) [%d]: ", config.screensaver);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.screensaver = atoi(input);
+        
+        printf("\nConsole mode (0/1) [%d]: ", config.console_mode);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.console_mode = atoi(input);
+        
+        printf("\nX window mode (0/1) [%d]: ", config.xwindow_mode);
+        if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.xwindow_mode = atoi(input);
+        
+        printf("\nCenter message [%s]: ", config.message?config.message:"");
+        if (fgets(input, sizeof(input), stdin)) {
+            input[strcspn(input,"\n")]=0;
+            if(config.message)free(config.message);
+            config.message = input[0]?strdup(input):NULL;
+        }
+    }
+    
+    config_save(&config);
+    printf("\nSettings saved! Run 'cmatrix' to start.\n");
+    printf("Run 'cmatrix --setup' to change.\n\n");
+    /* Config struct goes out of scope; OS reclaims memory on exit */
+}
+
+/* Show setup reminder */
+static void setup_show_reminder(void) {
+    printf("\n=== CMatrix ===\n");
+    printf("Run 'cmatrix --setup' to choose a theme or customize.\n\n");
+}
+
 int main(int argc, char *argv[]) {
     int i, y, z, optchr, keypress;
     int j = 0;
     int count = 0;
-    int screensaver = 0;
-    int asynch = 0;
-    int bold = 0;
-    int force = 0;
-    int firstcoldone = 0;
-    int oldstyle = 0;
-    int random = 0;
-    int update = 4;
-    int highnum = 0;
-    int mcolor = COLOR_GREEN;
-    int rainbow = 0;
-    int lambda = 0;
-    int randnum = 0;
-    int randmin = 0;
-    int pause = 0;
-    int classic = 0;
-    int changes = 0;
-    char *msg = "";
-    char *tty = NULL;
+    int pause_val = 0;
 
     srand((unsigned) time(NULL));
     setlocale(LC_ALL, "");
 
+    /* Load saved config first */
+    cmatrix_config_t saved_config = {0};
+    config_load(&saved_config);
+    config_apply(&saved_config);
+
+    int do_setup = 0;
+
+    static struct option long_options[] = {
+        {"setup", no_argument, 0, 'S'},
+        {"help", no_argument, 0, 'h'},
+        {"version", no_argument, 0, 'V'},
+        {0, 0, 0, 0}
+    };
+
+    int option_index = 0;
     /* Many thanks to morph- (morph@jmss.com) for this getopt patch */
     opterr = 0;
-    while ((optchr = getopt(argc, argv, "abBcfhlLnrosmxkVM:u:C:t:")) != EOF) {
+    while ((optchr = getopt_long(argc, argv, "abBcfhlLnrosmxkVM:u:C:t:S", long_options, &option_index)) != EOF) {
         switch (optchr) {
+        case 'S':
+            do_setup = 1;
+            break;
         case 's':
             screensaver = 1;
             break;
@@ -430,6 +799,23 @@ int main(int argc, char *argv[]) {
             break;
         }
     }
+
+    if (do_setup) {
+        setup_interactive();
+        exit(0);
+    }
+
+    /* First run: if no config file exists, run setup */
+    char config_path[PATH_MAX];
+    config_get_path(config_path, sizeof(config_path));
+    struct stat st;
+    if (stat(config_path, &st) != 0) {
+        printf("First run detected. Running setup...\n\n");
+        setup_interactive();
+        exit(0);
+    }
+
+    setup_show_reminder();
 
     /* Clear TERM variable on Windows */
 #ifdef _WIN32
@@ -651,21 +1037,21 @@ if (console) {
                     break;
                 case 'p':
                 case 'P':
-                    pause = (pause == 0)?1:0;
+                    pause_val = (pause_val == 0)?1:0;
                     break;
 
                 }
             }
         }
         for (j = 0; j <= COLS - 1; j += 2) {
-            if ((count > updates[j] || asynch == 0) && pause == 0) {
+            if ((count > updates[j] || asynch == 0) && pause_val == 0) {
 
                 /* I don't like old-style scrolling, yuck */
                 if (oldstyle) {
                     for (i = LINES - 1; i >= 1; i--) {
                         matrix[i][j].val = matrix[i - 1][j].val;
                     }
-                    random = (int) rand() % (randnum + 8) + randmin;
+                    random_val = (int) rand() % (randnum + 8) + randmin;
 
                     if (matrix[1][j].val == 0) {
                         matrix[0][j].val = 1;
@@ -686,7 +1072,7 @@ if (console) {
                             }
                             spaces[j] = (int) rand() % LINES + 1;
                         }
-                    } else if (random > highnum && matrix[1][j].val != 1) {
+                    } else if (random_val > highnum && matrix[1][j].val != 1) {
                         matrix[0][j].val = ' ';
                     } else {
                         matrix[0][j].val = (int) rand() % randnum + randmin;

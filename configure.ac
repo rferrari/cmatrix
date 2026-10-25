@@ -20,8 +20,6 @@ AC_PROG_INSTALL
 AC_PROG_MAKE_SET
 
 dnl Checks for libraries.
-dnl Replace `main' with a function in -lncurses:
-AC_CHECK_LIB(ncurses, main)
 
 dnl Checks for header files.
 AC_HEADER_STDC
@@ -32,10 +30,15 @@ AC_TYPE_SIGNAL
 AC_CHECK_FUNCS(putenv)
 
 dnl Checks for libraries.
-AC_CHECK_HEADERS(curses.h ncurses.h)
+AC_CHECK_HEADERS(curses.h ncurses.h ncursesw/ncurses.h)
 
 CURSES_LIB_NAME=""
-AC_CHECK_LIB(ncurses, tgetent, CURSES_LIB="-lncurses" CURSES_LIB_NAME=ncurses)
+dnl First check for ncursesw (wide character support needed for -c Japanese mode)
+AC_CHECK_LIB(ncursesw, tgetent, CURSES_LIB="-lncursesw" CURSES_LIB_NAME=ncursesw)
+if eval "test x$CURSES_LIB_NAME = x"
+then
+    AC_CHECK_LIB(ncurses, tgetent, CURSES_LIB="-lncurses" CURSES_LIB_NAME=ncurses)
+fi
 
 if eval "test x$CURSES_LIB_NAME = x"
 then

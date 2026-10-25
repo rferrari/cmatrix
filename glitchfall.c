@@ -75,20 +75,22 @@ typedef struct {
     int classic;
     int rainbow;
     int lambda;
-    int update_delay;
+    int update_delay; /* x10 ms per frame; >= 12 keeps kitty under ~1% GPU */
+    int density;      /* Percent of columns that start new streams */
 } cmatrix_theme_t;
 
 static const cmatrix_theme_t themes[] = {
-    {"matrix", "Green katakana, the film look", COLOR_GREEN, 0, 1, 0, 0, 4},
-    {"hacker", "Bold green hex dump, fast", COLOR_GREEN, 1, 2, 0, 0, 2},
-    {"neon", "Cyan/pink rainbow + lambda", COLOR_CYAN, 1, 0, 1, 1, 3},
-    {"retro", "Amber monochrome, slow", COLOR_YELLOW, 0, 0, 0, 0, 6},
-    {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 5},
-    {"fire", "Red/orange gradient", COLOR_RED, 1, 0, 0, 0, 3},
-    {"ice", "Blue/white + lambda", COLOR_BLUE, 0, 0, 0, 1, 4},
-    /* Keep cycle and custom last: theme_next() cycles through the rows before them */
-    {"cycle", "New theme after each plugin", COLOR_GREEN, 0, 1, 0, 0, 4},
-    {"custom", "User-defined", -1, -1, -1, -1, -1, -1}
+    {"matrix", "Green katakana, the film look", COLOR_GREEN, 0, 1, 0, 0, 14, 70},
+    {"hacker", "Bold green hex dump", COLOR_GREEN, 1, 2, 0, 0, 12, 80},
+    {"neon", "Cyan/pink rainbow + lambda", COLOR_CYAN, 1, 0, 1, 1, 12, 80},
+    {"retro", "Amber monochrome, slow", COLOR_YELLOW, 0, 0, 0, 0, 20, 60},
+    {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 20, 35},
+    {"fire", "Red, dense", COLOR_RED, 1, 0, 0, 0, 12, 100},
+    {"ice", "Blue/white + lambda, sparse", COLOR_BLUE, 0, 0, 0, 1, 16, 50},
+    /* Keep pulse, cycle and custom last: theme_next() cycles through the rows before them */
+    {"pulse", "Follows system load", COLOR_WHITE, 0, 0, 0, 0, 20, 35},
+    {"cycle", "New theme after each plugin", COLOR_GREEN, 0, 1, 0, 0, 14, 70},
+    {"custom", "User-defined", -1, -1, -1, -1, -1, -1, -1}
 };
 #define NUM_THEMES (sizeof(themes) / sizeof(themes[0]))
 
@@ -134,7 +136,7 @@ int force = 0;
 int firstcoldone = 0;
 int oldstyle = 0;
 int random_val = 0;
-int update = 4;
+int update = 14;
 int highnum = 0;
 int mcolor = COLOR_GREEN;
 int rainbow = 0;
@@ -147,6 +149,8 @@ int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
 char *theme_name = NULL; /* Active theme, passed to plugins */
 int cycle_theme = 0; /* "cycle" theme: next preset each time a plugin closes */
+int pulse_theme = 0; /* "pulse" theme: look follows system load */
+double theme_density = 1.0; /* Share of columns allowed to start streams */
 int cycle_idx = 0;
 int quitting = 0;
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
@@ -267,13 +271,14 @@ void usage(void) {
     printf(" -x: X window mode, use if your xterm is using mtx.pcf\n");
     printf(" -V: Print version information and exit\n");
     printf(" -M [message]: Prints your message in the center of the screen. Overrides -L's default message.\n");
-    printf(" -u delay (0 - 10, default 4): Screen update delay\n");
+    printf(" -u delay (0 - 30, default 14): Screen update delay, x10 ms per frame\n");
     printf(" -C [color]: Use this color for matrix (default green)\n");
     printf(" -r: rainbow mode\n");
     printf(" -m: lambda mode\n");
     printf(" -k: Characters change while scrolling. (Works without -o opt.)\n");
     printf(" -t [tty]: Set tty to use\n");
     printf(" --setup: Run interactive setup to configure default settings\n");
+    printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
 }
 
 void version(void) {
@@ -449,12 +454,13 @@ static int rand_char(void) {
 static double load_cpu = 0.0;   /* Smoothed busy fraction of all CPUs, 0..1 */
 static double load_avail = 1.0; /* MemAvailable / MemTotal, 0..1 */
 
-static void load_sample(void) {
+/* Returns 1 when a new sample was taken */
+static int load_sample(void) {
 #ifdef __linux__
     static unsigned long long prev_idle = 0, prev_total = 0;
     static time_t last = 0;
     time_t now = time(NULL);
-    if (!adaptive || now == last) return;
+    if ((!adaptive && !pulse_theme) || now == last) return 0;
     last = now;
 
     FILE *f = fopen("/proc/stat", "r");
@@ -489,6 +495,14 @@ static void load_sample(void) {
 #ifdef ADAPT_FAKE_AVAIL
     load_avail = ADAPT_FAKE_AVAIL;
 #endif
+#ifdef ADAPT_FAKE_CPU
+    load_cpu = ADAPT_FAKE_CPU;
+#endif
+#ifdef __linux__
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 /* Frame delay multiplier: 1 while CPU busy <= 10%, rising to 4 at 100% */
@@ -499,9 +513,9 @@ static double load_cpu_factor(void) {
 
 /* Share of new streams allowed: 1 while >= 25% RAM available, down to 0.3 at <= 5% */
 static int load_spawn_ok(void) {
-    double density = 1.0;
+    double density = theme_density;
     if (adaptive && load_avail < 0.25)
-        density = load_avail <= 0.05 ? 0.3 : 0.3 + 0.7 * (load_avail - 0.05) / 0.20;
+        density *= load_avail <= 0.05 ? 0.3 : 0.3 + 0.7 * (load_avail - 0.05) / 0.20;
     return rand() % 1000 < (int) (density * 1000);
 }
 
@@ -709,7 +723,7 @@ static int config_load(cmatrix_config_t *config) {
         return 1;
     }
     
-    config->update_delay = toml_get_int(toml, "update_delay", 4);
+    config->update_delay = toml_get_int(toml, "update_delay", 14);
     config->color = toml_get_int(toml, "color", COLOR_GREEN);
     config->bold = toml_get_int(toml, "bold", 0);
     config->classic = toml_get_int(toml, "classic", 0);
@@ -775,26 +789,30 @@ static void config_apply(cmatrix_config_t *config) {
     /* If theme is set and not "custom", apply theme defaults first */
     if (config->theme_name) { free(theme_name); theme_name = strdup(config->theme_name); }
     cycle_theme = config->theme_name && strcmp(config->theme_name, "cycle") == 0;
-    if (config->theme_name && strcmp(config->theme_name, "custom") != 0) {
-        for (int i = 0; i < NUM_THEMES; i++) {
-            if (strcmp(themes[i].name, config->theme_name) == 0) {
-                if (themes[i].update_delay >= 0) update = themes[i].update_delay;
-                if (themes[i].color >= 0) mcolor = themes[i].color;
-                if (themes[i].bold >= 0) bold = themes[i].bold;
-                if (themes[i].classic >= 0) classic = themes[i].classic;
-                if (themes[i].rainbow >= 0) rainbow = themes[i].rainbow;
-                if (themes[i].lambda >= 0) lambda = themes[i].lambda;
-                break;
-            }
+    pulse_theme = config->theme_name && strcmp(config->theme_name, "pulse") == 0;
+    /* A preset theme defines its own look; saved look values only apply to custom */
+    int preset = 0;
+    for (int i = 0; config->theme_name && i < NUM_THEMES; i++) {
+        if (strcmp(themes[i].name, config->theme_name) == 0 && themes[i].color >= 0) {
+            update = themes[i].update_delay;
+            mcolor = themes[i].color;
+            bold = themes[i].bold;
+            classic = themes[i].classic;
+            rainbow = themes[i].rainbow;
+            lambda = themes[i].lambda;
+            theme_density = themes[i].density / 100.0;
+            preset = 1;
+            break;
         }
     }
-    /* Then override with explicit config values (if not -1) */
-    if (config->update_delay >= 0) update = config->update_delay;
-    if (config->color >= 0) mcolor = config->color;
-    if (config->bold >= 0) bold = config->bold;
-    if (config->classic >= 0) classic = config->classic;
-    if (config->rainbow >= 0) rainbow = config->rainbow;
-    if (config->lambda >= 0) lambda = config->lambda;
+    if (!preset) {
+        if (config->update_delay >= 0) update = config->update_delay;
+        if (config->color >= 0) mcolor = config->color;
+        if (config->bold >= 0) bold = config->bold;
+        if (config->classic >= 0) classic = config->classic;
+        if (config->rainbow >= 0) rainbow = config->rainbow;
+        if (config->lambda >= 0) lambda = config->lambda;
+    }
     if (config->changes >= 0) changes = config->changes;
     if (config->asynch >= 0) asynch = config->asynch;
     if (config->screensaver >= 0) screensaver = config->screensaver;
@@ -889,7 +907,7 @@ static void setup_interactive(void) {
     setup_sane_tty();
     config_load(&config);
     
-    if (config.update_delay == 0) config.update_delay = 4;
+    if (config.update_delay == 0) config.update_delay = 14;
     if (config.color == 0) config.color = COLOR_GREEN;
     if (!config.theme_name) config.theme_name = strdup("matrix");
     
@@ -930,7 +948,7 @@ static void setup_interactive(void) {
     /* If custom theme, show detailed options */
     if (config.theme_name && strcmp(config.theme_name, "custom") == 0) {
         printf("\n--- Custom theme settings ---\n");
-        printf("Update delay (0-10) [%d]: ", config.update_delay);
+        printf("Update delay (0-30, x10 ms) [%d]: ", config.update_delay);
         if (fgets(input, sizeof(input), stdin) && input[0] != '\n') config.update_delay = atoi(input);
         
         const char *colors[] = {"green","red","blue","white","yellow","cyan","magenta","black"};
@@ -1338,24 +1356,58 @@ static void plugin_draw(void) {
     attroff(COLOR_PAIR(mcolor));
 }
 
-/* cycle theme: switch the rain to the next preset theme */
-static void theme_next(void) {
-    int presets = NUM_THEMES - 2; /* Everything before cycle and custom */
-    const cmatrix_theme_t *th;
-    char text[48];
+static int theme_index(const char *name) {
+    for (int i = 0; i < NUM_THEMES; i++)
+        if (strcmp(themes[i].name, name) == 0) return i;
+    return 0;
+}
 
-    cycle_idx = (cycle_idx + 1) % presets;
-    th = &themes[cycle_idx];
+/* Switch the rain to a preset at runtime. reset restarts the rain at once;
+ * without it the old streams finish in their old characters. */
+static void theme_apply(int idx, int reset) {
+    const cmatrix_theme_t *th = &themes[idx];
     update = th->update_delay;
     mcolor = th->color;
     bold = th->bold;
     classic = th->classic;
     rainbow = th->rainbow;
     lambda = th->lambda;
+    theme_density = th->density / 100.0;
     charset_init();
-    var_init();
-    snprintf(text, sizeof(text), "theme: %s", th->name);
+    if (reset) var_init();
+}
+
+/* cycle theme: switch the rain to the next preset theme */
+static void theme_next(void) {
+    int presets = NUM_THEMES - 3; /* Everything before pulse, cycle and custom */
+    char text[48];
+
+    cycle_idx = (cycle_idx + 1) % presets;
+    theme_apply(cycle_idx, 1);
+    snprintf(text, sizeof(text), "theme: %s", themes[cycle_idx].name);
     flash_msg(text);
+}
+
+/* pulse theme: pick a look from system load, called after each load sample.
+ * A new band must hold for 3 samples (about 3 s) before the look changes. */
+static void pulse_update(void) {
+    static const struct { const char *theme; int delay, density; } bands[] = {
+        {"ghost", 20, 35},  /* Idle: CPU under 10% */
+        {"matrix", 14, 70}, /* Light: 10-40% */
+        {"fire", 12, 100},  /* Busy: 40-75% */
+        {"ice", 25, 25},    /* Freezing: over 75%, or under 10% RAM free */
+    };
+    static int band = -1, candidate = -1, held = 0;
+    int b = load_cpu > 0.75 || load_avail < 0.10 ? 3 : load_cpu > 0.40 ? 2 : load_cpu > 0.10 ? 1 : 0;
+
+    if (b == band) { held = 0; return; }
+    if (b != candidate) { candidate = b; held = 0; }
+    if (++held < 3 && band >= 0) return;
+    band = b;
+    held = 0;
+    theme_apply(theme_index(bands[b].theme), 0);
+    update = bands[b].delay;
+    theme_density = bands[b].density / 100.0;
 }
 
 static void plugin_toggle(int idx) {
@@ -1517,9 +1569,11 @@ int main(int argc, char *argv[]) {
     config_apply(&saved_config);
 
     int do_setup = 0;
+    const char *start_plugin = NULL;
 
     static struct option long_options[] = {
         {"setup", no_argument, 0, 'S'},
+        {"plugin", required_argument, 0, 'P'},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'V'},
         {0, 0, 0, 0}
@@ -1528,10 +1582,13 @@ int main(int argc, char *argv[]) {
     int option_index = 0;
     /* Many thanks to morph- (morph@jmss.com) for this getopt patch */
     opterr = 0;
-    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:S", long_options, &option_index)) != EOF) {
+    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:SP:", long_options, &option_index)) != EOF) {
         switch (optchr) {
         case 'S':
             do_setup = 1;
+            break;
+        case 'P':
+            start_plugin = optarg;
             break;
         case 's':
             screensaver = 1;
@@ -1737,6 +1794,16 @@ if (console) {
 
     var_init();
     plugin_scan();
+    if (start_plugin) {
+        int found = 0;
+        for (i = 0; i < num_plugins; i++)
+            if (strcmp(plugins[i].name, start_plugin) == 0) { plugin_start(i); found = 1; break; }
+        if (!found) {
+            char text[96];
+            snprintf(text, sizeof(text), "no plugin named %s, see ctrl+g p", start_plugin);
+            flash_msg(text);
+        }
+    }
 
     while (1) {
 #ifndef _WIN32
@@ -1823,7 +1890,7 @@ if (console) {
                 case '7': /* Fall through */
                 case '8': /* Fall through */
                 case '9':
-                    update = keypress - 48;
+                    update = (keypress - '0') * 3; /* 0-270 ms per frame */
                     break;
                 case '!':
                     mcolor = COLOR_RED;
@@ -2114,7 +2181,7 @@ if (console) {
 
 frame_done:
         command_draw();
-        load_sample();
+        if (load_sample() && pulse_theme) pulse_update();
         int delay = update * 10;
         if (load_cpu_factor() > 1.0)
             delay = (int) ((delay < 10 ? 10 : delay) * load_cpu_factor());

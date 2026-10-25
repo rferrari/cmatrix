@@ -4,7 +4,13 @@
 
 ## What we built
 
-- **Themes**: `matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`, `cycle` (each time you close a plugin, the rain comes back in the next theme), `custom`. A config that still says `japan` loads as `matrix`.
+- **Themes**: `matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`, `pulse`, `cycle`, `custom`. Preset themes always use their own speed and density; saved values only apply to `custom`.
+  - **pulse** follows system load. It changes only after the new state has held for about 3 seconds:
+    - Idle (CPU under 10%): ghost. White, sparse, 200 ms per frame.
+    - Light (10–40%): matrix, 140 ms.
+    - Busy (40–75%): fire. Red, dense, 120 ms.
+    - Freezing (CPU over 75%, or under 10% RAM free): ice. Blue, very sparse, 250 ms, so it stays out of the way.
+  - **cycle**: each time you close a plugin, the rain comes back in the next theme. A config that still says `japan` loads as `matrix`.
 - **`glitchfall --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
 - **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.
@@ -20,27 +26,33 @@
 
 ## Resource usage
 
-glitchfall **does not use the GPU**. It is a plain ncurses program that runs on the CPU and writes text to the terminal. Your terminal emulator draws that text, and kitty, for example, renders with OpenGL on the GPU. Fewer frames and characters from glitchfall also mean less GPU work for the terminal.
+glitchfall is meant as a light system monitor: calm by default, and cheap on CPU and GPU.
 
-Measured on the katakana look (now the `matrix` theme) in a pseudo-terminal, 4-second samples:
+**GPU:** glitchfall itself never uses the GPU. It is an ncurses program that writes text. Your terminal draws that text, and kitty draws on the GPU, redrawing the window only when its content changes. So kitty's GPU use follows how many frames per second glitchfall sends, about 0.11% of the Intel GPU per frame/s in a 110×32 window. The preset themes therefore run at 5–8 frames per second instead of upstream cmatrix's 25.
 
-| Terminal size | Delay | CPU (one core) | Memory (RSS) | Output to terminal |
-|---|---|---|---|---|
-| 24×80 | default (40 ms) | 1.2% | 3.2 MiB | 54 KiB/s |
-| 50×200 | default | 3.2% | 3.9 MiB | 115 KiB/s |
-| 100×400 | default | 5.5% | 6.5 MiB | 199 KiB/s |
-| 50×200 | `-u 2` | 5.2% | 3.8 MiB | 238 KiB/s |
-| 100×400 | `-u 0` | 99% | 6.5 MiB | 7.7 MiB/s |
+kitty GPU and CPU use while showing glitchfall, 110×32 window, Intel Arrow Lake graphics, measured from the kernel's per-process GPU statistics (`/proc/<pid>/fdinfo`):
 
-Adaptive mode, 50×200:
+| What's on screen | Frame time | kitty GPU | kitty CPU |
+|---|---|---|---|
+| Idle shell (baseline) | – | 0.00% | 0.0% |
+| Upstream cmatrix speed (`-u 4`) | 40 ms | 2.65% | 8.5% |
+| `-u 10` | 100 ms | 1.11% | 1.7% |
+| `matrix` theme | 140 ms | 0.80% | 2.1% |
+| `hacker` theme | 120 ms | 0.91% | 2.1% |
+| `pulse` theme, idle machine | 200 ms | 0.49–0.59% | 0.7–0.9% |
+| sysmon plugin | redraws ~1×/s | 0.08% | 0.0% |
+
+A larger window costs proportionally more per frame. If you need less, use a slower theme (`ghost`, `retro`, `pulse`) or `-u 20`.
+
+glitchfall's own process uses 1–5% of one CPU core and 3–6 MiB of RAM, depending on window size. Its memory is fixed by the window size. Drawing fewer characters cuts CPU and GPU work, but it barely changes glitchfall's RAM.
+
+Adaptive mode, 50×200 window, upstream speed:
 
 | Condition | Output to terminal |
 |---|---|
 | Idle machine | 117 KiB/s |
 | All CPUs busy | 35 KiB/s (115 KiB/s with `-A`) |
 | 5% RAM available (simulated) | about 40% of the normal number of characters |
-
-glitchfall's own memory use is fixed by the terminal size. Drawing fewer characters cuts CPU, terminal and GPU work, but it barely changes glitchfall's RAM.
 
 ## Build
 

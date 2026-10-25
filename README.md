@@ -9,6 +9,9 @@
 - **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.
 - **Command key** (default `ctrl+g`): press it, then a second key. `?` shows the command list, `q` quits, Esc cancels. Pick your own key in `--setup` by pressing it. Setup refuses keys that are already taken (terminal keys like `ctrl+c`, `ctrl+z` or `ctrl+s`, or glitchfall's own keys) and says what each one does. If nothing arrives, something outside glitchfall, like herdr, tmux or kitty, is catching the key. Saved as `command_key = "ctrl+g"`.
+- **Plugins**: separate programs in any language that draw into glitchfall, in the theme's colours and characters. See [PLUGINS.md](PLUGINS.md).
+  - **sysmon** (`ctrl+g`, `s`): bars for CPU, memory, swap, disk, GPU, CPU temperature and SSD temperature. The GPU bar reads the kernel's per-process GPU statistics, so it needs neither root nor `nvidia-smi`. Bars grow row by row like falling rain, or appear at once with `morph = "instant"`.
+  - `ctrl+g`, `p` lists installed plugins. `plugins/_template` is a starting point for your own.
 - **Adaptive mode** (on by default, Linux only):
   - Once a second it reads system CPU usage from `/proc/stat` and available memory from `/proc/meminfo`.
   - **CPU**: full speed while all CPUs together are at most 10% busy. Above that the frame delay grows steadily, up to 4× slower at 100%.

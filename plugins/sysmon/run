@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""glitchfall sysmon plugin: CPU, memory, swap, disk, GPU and temperature bars.
+
+Prints glitchfall plugin protocol lines once a second (see PLUGINS.md).
+GPU usage comes from the kernel's per-client DRM stats in /proc/*/fdinfo
+(Intel, AMD and other DRM drivers; only processes you own are visible),
+or from nvidia-smi when it is installed.
+"""
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+
+ENGINE = re.compile(r"drm-engine-(\S+):\s*(\d+)\s*ns")
+
+
+def cpu_times():
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:9]]
+    return v[3] + v[4], sum(v)
+
+
+def meminfo():
+    m = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            m[k] = int(v.split()[0]) / 1048576  # kB -> GiB
+    return m
+
+
+def drm_engine_ns():
+    """Total busy ns per (driver, engine) across all visible DRM clients."""
+    totals, seen = {}, set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            fds = os.listdir(f"/proc/{pid}/fdinfo")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                with open(f"/proc/{pid}/fdinfo/{fd}") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if "drm-engine-" not in text:
+                continue
+            client = re.search(r"drm-client-id:\s*(\d+)", text)
+            driver = re.search(r"drm-driver:\s*(\S+)", text)
+            key = (driver.group(1) if driver else "?", client.group(1) if client else f"{pid}/{fd}")
+            if key in seen:  # Same client shared by several fds
+                continue
+            seen.add(key)
+            for engine, ns in ENGINE.findall(text):
+                totals[(key[0], engine)] = totals.get((key[0], engine), 0) + int(ns)
+    return totals
+
+
+def read_int(path):
+    try:
+        with open(path) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def temps():
+    """(cpu, ssd) as (celsius, critical) tuples from hwmon, or None each."""
+    found = {}
+    base = "/sys/class/hwmon"
+    for hw in sorted(os.listdir(base)):
+        path = os.path.join(base, hw)
+        try:
+            with open(os.path.join(path, "name")) as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        kind = {"coretemp": "cpu", "k10temp": "cpu", "zenpower": "cpu", "nvme": "ssd"}.get(name)
+        if not kind or kind in found:
+            continue
+        wanted = ("Package id 0", "Tctl", "Tdie", "Composite")
+        sensors = sorted(f[:-6] for f in os.listdir(path) if f.startswith("temp") and f.endswith("_input"))
+        pick = None
+        for t in sensors:
+            try:
+                with open(os.path.join(path, t + "_label")) as f:
+                    if f.read().strip() in wanted:
+                        pick = t
+                        break
+            except OSError:
+                pass
+        pick = pick or (sensors[0] if sensors else None)
+        value = read_int(os.path.join(path, f"{pick}_input")) if pick else None
+        if value is None:
+            continue
+        crit = read_int(os.path.join(path, f"{pick}_crit")) or read_int(os.path.join(path, f"{pick}_max")) or 100000
+        found[kind] = (value / 1000, crit / 1000)
+    return found.get("cpu"), found.get("ssd")
+
+
+def nvidia():
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2).stdout.splitlines()[0]
+        util, used, total = (float(x) for x in out.split(","))
+        return util, used / 1024, total / 1024
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def main():
+    idle0, total0 = cpu_times()
+    gpu0, t0 = drm_engine_ns(), time.monotonic()
+    while True:
+        # Wait a second, or less if glitchfall says quit
+        ready, _, _ = select.select([sys.stdin], [], [], 1.0)
+        if ready:
+            line = sys.stdin.readline()
+            if not line or line.startswith("quit"):
+                return
+
+        idle1, total1 = cpu_times()
+        cpu = 100 * (1 - (idle1 - idle0) / max(1, total1 - total0))
+        idle0, total0 = idle1, total1
+
+        gpu1, t1 = drm_engine_ns(), time.monotonic()
+        busy = {}
+        for key, ns in gpu1.items():
+            busy[key] = (ns - gpu0.get(key, ns)) / ((t1 - t0) * 1e9) * 100
+        gpu0, t0 = gpu1, t1
+        gpu_drm = max(busy.values()) if busy else None  # Busiest engine
+        gpu_drv = max(busy, key=busy.get)[0] if busy else ""
+
+        m = meminfo()
+        mem_used = m["MemTotal"] - m["MemAvailable"]
+        swap_used = m["SwapTotal"] - m["SwapFree"]
+        disk = shutil.disk_usage("/")
+        load = os.getloadavg()
+
+        print("title sysmon")
+        print(f"bar CPU {cpu:.1f} 100 %")
+        print(f"bar MEM {mem_used:.1f} {m['MemTotal']:.1f} GiB")
+        print(f"bar SWAP {swap_used:.1f} {max(m['SwapTotal'], 0.01):.1f} GiB")
+        print(f"bar DISK {(disk.used / disk.total) * 100:.1f} 100 %")
+        nv = nvidia()
+        if nv:
+            print(f"bar GPU {nv[0]:.1f} 100 %")
+            print(f"bar VRAM {nv[1]:.1f} {nv[2]:.1f} GiB")
+        elif gpu_drm is not None:
+            print(f"bar GPU {min(gpu_drm, 100):.1f} 100 %")
+        else:
+            print("bar GPU -1 100 n/a")
+        cpu_t, ssd_t = temps()
+        if cpu_t:
+            print(f"bar CPU°C {cpu_t[0]:.0f} {cpu_t[1]:.0f} °C")
+        if ssd_t:
+            print(f"bar SSD°C {ssd_t[0]:.0f} {ssd_t[1]:.0f} °C")
+        print(f"text {os.cpu_count()} CPUs   load {load[0]:.2f} {load[1]:.2f} {load[2]:.2f}")
+        if not nv:
+            print(f"text GPU: {gpu_drv or 'none'} busiest engine; your processes only")
+        print("end", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass

@@ -1,0 +1,19 @@
+#!/bin/sh
+# glitchfall plugin template.
+#
+# 1. Copy this folder:  cp -r plugins/_template ~/.config/glitchfall/plugins/myplugin
+# 2. Edit plugin.toml (name, key, description).
+# 3. Print protocol lines to stdout, ending each frame with "end" (see PLUGINS.md).
+#
+# Folders starting with "_" are skipped, so this template never shows up itself.
+# stderr goes to ~/.config/glitchfall/plugin-<name>.log.
+
+while :; do
+    read -r load1 load5 load15 rest < /proc/loadavg
+    echo "title myplugin"
+    echo "bar LOAD1 $load1 $(nproc) load"
+    echo "bar LOAD5 $load5 $(nproc) load"
+    echo "text $(date +%H:%M:%S)"
+    echo "end"
+    sleep 1
+done

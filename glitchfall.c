@@ -106,6 +106,11 @@ static const cmatrix_theme_t themes[] = {
 
 #include <ctype.h>
 
+#ifndef _WIN32
+#include <dirent.h>
+#include <sys/wait.h>
+#endif
+
 #ifdef __CYGWIN__
 #define TIOCSTI 0x5412
 #endif
@@ -138,6 +143,7 @@ int pause_val = 0;
 int classic = 0; /* Character set: 0 latin, 1 katakana (-c), 2 hex */
 int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
+char *theme_name = NULL; /* Active theme, passed to plugins */
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
 int cmd_pending = 0; /* Command key pressed, waiting for the second key */
 time_t cmd_since = 0;
@@ -181,6 +187,7 @@ static int config_save(const cmatrix_config_t *config);
 static void config_apply(cmatrix_config_t *config);
 static void setup_interactive(void);
 static void setup_show_reminder(void);
+static void plugin_stop(void);
 
 int va_system(char *str, ...) {
 
@@ -195,6 +202,7 @@ int va_system(char *str, ...) {
 
 /* What we do when we're all set to exit */
 void finish(void) {
+    plugin_stop();
     curs_set(1);
     clear();
     refresh();
@@ -735,6 +743,7 @@ static int config_save(const cmatrix_config_t *config) {
 /* Apply config to global variables */
 static void config_apply(cmatrix_config_t *config) {
     /* If theme is set and not "custom", apply theme defaults first */
+    if (config->theme_name) { free(theme_name); theme_name = strdup(config->theme_name); }
     if (config->theme_name && strcmp(config->theme_name, "custom") != 0) {
         for (int i = 0; i < NUM_THEMES; i++) {
             if (strcmp(themes[i].name, config->theme_name) == 0) {
@@ -950,27 +959,428 @@ static void setup_show_reminder(void) {
     printf("Run 'glitchfall --setup' to choose a theme or customize.\n\n");
 }
 
-/* Two-key commands: command key (default ctrl+g), then one of these */
-static const char *command_help[] = {
-    " glitchfall commands ",
-    "",
-    " ?   this help",
-    " q   quit",
-    " Esc cancel",
-};
-#define NUM_COMMAND_HELP (int) (sizeof(command_help) / sizeof(command_help[0]))
+/* Plugins: external programs in ~/.config/glitchfall/plugins/<name>/ (or
+ * plugins/ next to the binary), each with plugin.toml and an executable `run`.
+ * The plugin prints protocol lines on stdout (see PLUGINS.md); glitchfall
+ * draws them in the theme's colors and characters. */
+#define MAX_PLUGINS 16
+#define MAX_BARS 8
+#define MAX_TEXT 4
+
+typedef struct {
+    char name[32];
+    char desc[64];
+    char dir[PATH_MAX];
+    char note[48];   /* Why the plugin has no key, if it doesn't */
+    int key;         /* Second key after the command key, 0 if none */
+    int progressive; /* Bars grow row by row instead of appearing at once */
+} plugin_t;
+
+typedef struct {
+    char label[16];
+    char unit[24];
+    double value, max;
+    double shown;    /* Height currently drawn, chases value when progressive */
+} plugin_bar_t;
+
+static plugin_t plugins[MAX_PLUGINS];
+static int num_plugins = 0;
+
+static struct {
+    int idx;         /* Running plugin, -1 for none */
+    pid_t pid;
+    int in_fd, out_fd;
+    char buf[4096];
+    size_t len;
+    char title[64];
+    plugin_bar_t bars[MAX_BARS], next_bars[MAX_BARS];
+    int nbars, next_nbars;
+    char text[MAX_TEXT][128], next_text[MAX_TEXT][128];
+    int ntext, next_ntext;
+    int rows, cols;  /* Size last sent to the plugin */
+} pl = { .idx = -1, .pid = -1, .in_fd = -1, .out_fd = -1 };
+
+static char flash_text[128];
+static time_t flash_until = 0;
+static int picker_open = 0;
+
+static void flash_msg(const char *text) {
+    snprintf(flash_text, sizeof(flash_text), " %s ", text);
+    flash_until = time(NULL) + 4;
+}
+
+#ifndef _WIN32
+static void plugin_scan_dir(const char *base) {
+    DIR *d = opendir(base);
+    struct dirent *e;
+    if (!d) return;
+    while ((e = readdir(d)) && num_plugins < MAX_PLUGINS) {
+        if (e->d_name[0] == '.' || e->d_name[0] == '_') continue; /* _template etc. */
+        plugin_t *p = &plugins[num_plugins];
+        char path[PATH_MAX];
+        snprintf(p->dir, sizeof(p->dir), "%s/%s", base, e->d_name);
+        snprintf(path, sizeof(path), "%s/run", p->dir);
+        if (access(path, X_OK) != 0) continue;
+        int dup = 0;
+        for (int i = 0; i < num_plugins; i++)
+            if (strcmp(plugins[i].name, e->d_name) == 0) dup = 1;
+        if (dup) continue; /* The user's copy wins over the bundled one */
+
+        snprintf(path, sizeof(path), "%s/plugin.toml", p->dir);
+        toml_kv_t *t = toml_parse(path);
+        snprintf(p->name, sizeof(p->name), "%s", toml_get_str(t, "name", e->d_name));
+        snprintf(p->desc, sizeof(p->desc), "%s", toml_get_str(t, "description", ""));
+        p->progressive = strcmp(toml_get_str(t, "morph", "progressive"), "instant") != 0;
+        int k = cmdkey_parse(toml_get_str(t, "key", ""));
+        toml_free(t);
+
+        p->key = 0;
+        p->note[0] = '\0';
+        if (k > 0 && strchr("?hpq", k)) {
+            snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
+        } else if (k > 0) {
+            for (int i = 0; i < num_plugins; i++)
+                if (plugins[i].key == k)
+                    snprintf(p->note, sizeof(p->note), "key %c already used by %s", k, plugins[i].name);
+            if (!p->note[0]) p->key = k;
+        }
+        num_plugins++;
+    }
+    closedir(d);
+}
+
+static void plugin_scan(void) {
+    char base[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (home) {
+        snprintf(base, sizeof(base), "%s/%s/plugins", home, CONFIG_DIR);
+        plugin_scan_dir(base);
+    }
+    ssize_t n = readlink("/proc/self/exe", base, sizeof(base) - 16);
+    if (n > 0) {
+        base[n] = '\0';
+        char *slash = strrchr(base, '/');
+        if (slash) {
+            strcpy(slash, "/plugins");
+            plugin_scan_dir(base);
+        }
+    }
+}
+
+static void plugin_send(const char *fmt, ...) {
+    char line[256];
+    va_list ap;
+    if (pl.in_fd < 0) return;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n > 0 && write(pl.in_fd, line, n < (int) sizeof(line) ? n : (int) sizeof(line) - 1) < 0) {
+        /* Plugin gone; the next read sees EOF */
+    }
+}
+
+static void plugin_stop(void) {
+    if (pl.idx < 0) return;
+    plugin_send("quit\n");
+    if (pl.in_fd >= 0) close(pl.in_fd);
+    if (pl.out_fd >= 0) close(pl.out_fd);
+    if (pl.pid > 0) {
+        kill(pl.pid, SIGTERM);
+        int waited = 0;
+        while (waitpid(pl.pid, NULL, WNOHANG) == 0) {
+            if (++waited > 20) { kill(pl.pid, SIGKILL); waitpid(pl.pid, NULL, 0); break; }
+            napms(10);
+        }
+    }
+    pl.idx = -1;
+    pl.pid = -1;
+    pl.in_fd = pl.out_fd = -1;
+    clear();
+}
+
+static void plugin_start(int idx) {
+    int to[2], from[2];
+    char log[PATH_MAX];
+    const char *home = getenv("HOME");
+
+    plugin_stop();
+    if (pipe(to) != 0) return;
+    if (pipe(from) != 0) { close(to[0]); close(to[1]); return; }
+    snprintf(log, sizeof(log), "%s/%s/plugin-%s.log", home ? home : "/tmp", CONFIG_DIR, plugins[idx].name);
+    config_mkdir();
+
+    pid_t pid = fork();
+    if (pid < 0) return;
+    if (pid == 0) {
+        dup2(to[0], STDIN_FILENO);
+        dup2(from[1], STDOUT_FILENO);
+        int err = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (err >= 0) dup2(err, STDERR_FILENO);
+        close(to[0]); close(to[1]); close(from[0]); close(from[1]);
+        if (chdir(plugins[idx].dir) != 0) _exit(127);
+        char num[16];
+        snprintf(num, sizeof(num), "%d", LINES); setenv("GLITCHFALL_ROWS", num, 1);
+        snprintf(num, sizeof(num), "%d", COLS); setenv("GLITCHFALL_COLS", num, 1);
+        setenv("GLITCHFALL_THEME", theme_name ? theme_name : "matrix", 1);
+        execl("./run", "run", (char *) NULL);
+        _exit(127);
+    }
+    close(to[0]);
+    close(from[1]);
+    fcntl(from[0], F_SETFL, O_NONBLOCK);
+    signal(SIGPIPE, SIG_IGN);
+
+    memset(&pl, 0, sizeof(pl));
+    pl.idx = idx;
+    pl.pid = pid;
+    pl.in_fd = to[1];
+    pl.out_fd = from[0];
+    snprintf(pl.title, sizeof(pl.title), "%s", plugins[idx].name);
+    pl.rows = LINES;
+    pl.cols = COLS;
+    plugin_send("size %d %d\ntheme %s\n", LINES, COLS, theme_name ? theme_name : "matrix");
+    clear();
+}
+
+/* Handle one protocol line from the plugin */
+static void plugin_line(char *line) {
+    char *arg = strchr(line, ' ');
+    if (arg) *arg++ = '\0'; else arg = line + strlen(line);
+
+    if (strcmp(line, "title") == 0) {
+        snprintf(pl.title, sizeof(pl.title), "%s", arg);
+    } else if (strcmp(line, "bar") == 0 && pl.next_nbars < MAX_BARS) {
+        plugin_bar_t *b = &pl.next_bars[pl.next_nbars];
+        char label[16] = "", unit[24] = "";
+        double value = 0, max = 0;
+        if (sscanf(arg, "%15s %lf %lf %23[^\n]", label, &value, &max, unit) >= 3) {
+            snprintf(b->label, sizeof(b->label), "%s", label);
+            snprintf(b->unit, sizeof(b->unit), "%s", unit);
+            b->value = value;
+            b->max = max;
+            pl.next_nbars++;
+        }
+    } else if (strcmp(line, "text") == 0 && pl.next_ntext < MAX_TEXT) {
+        snprintf(pl.next_text[pl.next_ntext++], sizeof(pl.text[0]), "%s", arg);
+    } else if (strcmp(line, "msg") == 0) {
+        flash_msg(arg);
+    } else if (strcmp(line, "end") == 0) {
+        for (int i = 0; i < pl.next_nbars; i++) {
+            int keep = i < pl.nbars && strcmp(pl.bars[i].label, pl.next_bars[i].label) == 0;
+            pl.next_bars[i].shown = keep ? pl.bars[i].shown : 0;
+            if (!plugins[pl.idx].progressive) pl.next_bars[i].shown = pl.next_bars[i].value;
+        }
+        memcpy(pl.bars, pl.next_bars, sizeof(pl.bars));
+        memcpy(pl.text, pl.next_text, sizeof(pl.text));
+        pl.nbars = pl.next_nbars;
+        pl.ntext = pl.next_ntext;
+        pl.next_nbars = pl.next_ntext = 0;
+    }
+}
+
+/* Read whatever the plugin has written; stop it if it exited */
+static void plugin_poll(void) {
+    if (pl.idx < 0) return;
+    if (pl.rows != LINES || pl.cols != COLS) {
+        pl.rows = LINES;
+        pl.cols = COLS;
+        plugin_send("size %d %d\n", LINES, COLS);
+    }
+    for (;;) {
+        ssize_t n = read(pl.out_fd, pl.buf + pl.len, sizeof(pl.buf) - 1 - pl.len);
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            char text[128];
+            snprintf(text, sizeof(text), "%s exited, see ~/%s/plugin-%s.log",
+                     plugins[pl.idx].name, CONFIG_DIR, plugins[pl.idx].name);
+            plugin_stop();
+            flash_msg(text);
+            return;
+        }
+        if (n < 0) break;
+        pl.len += n;
+        pl.buf[pl.len] = '\0';
+        char *start = pl.buf, *nl;
+        while ((nl = strchr(start, '\n'))) {
+            *nl = '\0';
+            plugin_line(start);
+            start = nl + 1;
+        }
+        pl.len = strlen(start);
+        memmove(pl.buf, start, pl.len + 1);
+        if (pl.len == sizeof(pl.buf) - 1) pl.len = 0; /* Overlong line, drop it */
+    }
+}
+#else
+static void plugin_scan(void) {}
+static void plugin_stop(void) {}
+static void plugin_start(int idx) { (void) idx; flash_msg("plugins need a POSIX system"); }
+static void plugin_poll(void) {}
+#endif
+
+/* One glyph of the active character set, stable for a few frames per cell */
+static void put_glyph(int x, int y, unsigned frame) {
+    unsigned h = (unsigned) x * 73856093u ^ (unsigned) y * 19349663u;
+    h ^= ((frame + h % 16) / 16) * 83492791u;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    wchar_t c[2] = { classic == 2 ? "0123456789ABCDEF"[h % 16] : (wchar_t) (randmin + h % randnum), 0 };
+    if (lambda) c[0] = L'λ'; /* Match the rain of lambda themes */
+    mvaddwstr(y, x, c);
+}
+
+static void put_centered(int y, int x0, int w, const char *text) {
+    int bytes = strlen(text);
+    int len = (int) mbstowcs(NULL, text, 0); /* Screen columns, for UTF-8 like "°C" */
+    if (len < 0) len = bytes;
+    if (len > w) { len = w; bytes = w; }
+    mvaddnstr(y, x0 + (w - len) / 2, text, bytes);
+}
+
+/* Bars mode: the plugin's bars drawn with rain glyphs in place of the rain */
+static void plugin_draw(void) {
+    static unsigned frame = 0;
+    static const int rainbow_colors[] = {COLOR_GREEN, COLOR_CYAN, COLOR_MAGENTA, COLOR_YELLOW, COLOR_BLUE, COLOR_RED};
+    frame++;
+    erase();
+
+    attron(COLOR_PAIR(mcolor) | A_BOLD);
+    put_centered(0, 0, COLS, pl.title);
+    attroff(COLOR_PAIR(mcolor) | A_BOLD);
+
+    int ntext = pl.ntext;
+    int top = 2, bottom = LINES - 3 - ntext;
+    if (bottom - top < 4) { ntext = 0; bottom = LINES - 3; top = 1; } /* Small terminal: bars first */
+    int height = bottom - top + 1;
+    if (pl.nbars == 0 || height < 1) {
+        put_centered(LINES / 2, 0, COLS, "waiting for data...");
+        return;
+    }
+
+    int colw = COLS / pl.nbars;
+    int bw = colw - 2 > 10 ? 10 : (colw - 2 < 1 ? 1 : colw - 2);
+    for (int b = 0; b < pl.nbars; b++) {
+        plugin_bar_t *bar = &pl.bars[b];
+        int x0 = b * colw + (colw - bw) / 2;
+        int color = rainbow ? rainbow_colors[b % 6] : mcolor;
+        int valid = bar->max > 0 && bar->value >= 0;
+        double target = valid ? (bar->value > bar->max ? bar->max : bar->value) : 0;
+
+        /* Progressive: move one row per frame toward the target */
+        double step = valid ? bar->max / height : 0;
+        if (bar->shown < target) bar->shown = bar->shown + step > target ? target : bar->shown + step;
+        else if (bar->shown > target) bar->shown = bar->shown - step < target ? target : bar->shown - step;
+
+        int filled = valid ? (int) (bar->shown / bar->max * height + 0.5) : 0;
+        int growing = bar->shown < target;
+        for (int r = 0; r < filled; r++) {
+            int head = growing && r == filled - 1;
+            attron(COLOR_PAIR(head ? COLOR_WHITE : color));
+            if (head || bold == 2 || (bold == 1 && r % 2 == 0)) attron(A_BOLD);
+            for (int x = 0; x < bw; x++)
+                put_glyph(x0 + x, bottom - r, frame);
+            attroff(COLOR_PAIR(head ? COLOR_WHITE : color) | A_BOLD);
+        }
+
+        char value[48];
+        if (!valid) snprintf(value, sizeof(value), "%s", bar->unit[0] ? bar->unit : "n/a");
+        else if (strcmp(bar->unit, "%") == 0) snprintf(value, sizeof(value), "%.0f%%", bar->value);
+        else if (strcmp(bar->unit, "°C") == 0) snprintf(value, sizeof(value), "%.0f°C", bar->value);
+        else {
+            /* Shorten to fit the column: 38.7/62.2 GiB, then 39/62 GiB, then 62% */
+            snprintf(value, sizeof(value), "%.1f/%.1f %s", bar->value, bar->max, bar->unit);
+            if ((int) mbstowcs(NULL, value, 0) > colw - 1)
+                snprintf(value, sizeof(value), "%.0f/%.0f%s", bar->value, bar->max, bar->unit);
+            if ((int) mbstowcs(NULL, value, 0) > colw - 1)
+                snprintf(value, sizeof(value), "%.0f%%", bar->value / bar->max * 100);
+        }
+        attron(COLOR_PAIR(color) | A_BOLD);
+        put_centered(bottom + 1, b * colw, colw, bar->label);
+        attroff(A_BOLD);
+        put_centered(bottom + 2, b * colw, colw, value);
+        attroff(COLOR_PAIR(color));
+    }
+    attron(COLOR_PAIR(mcolor));
+    for (int i = 0; i < ntext; i++)
+        put_centered(LINES - ntext + i, 0, COLS, pl.text[i]);
+    attroff(COLOR_PAIR(mcolor));
+}
+
+static void plugin_toggle(int idx) {
+    if (pl.idx == idx) plugin_stop();
+    else plugin_start(idx);
+}
+
+/* Help box: built-in commands, then one line per plugin */
+static int command_help(const char **lines, char store[][64], int max) {
+    static const char *fixed[] = {
+        " glitchfall commands ",
+        "",
+        " ?   this help",
+        " p   plugin list",
+        " q   quit",
+        " Esc back to the rain / cancel",
+    };
+    int n = 0;
+    for (int i = 0; i < (int) (sizeof(fixed) / sizeof(fixed[0])) && n < max; i++)
+        lines[n++] = fixed[i];
+    if (num_plugins && n < max) lines[n++] = "";
+    for (int i = 0; i < num_plugins && n < max; i++) {
+        if (plugins[i].key)
+            snprintf(store[n], 64, " %c   %s: %s", plugins[i].key, plugins[i].name, plugins[i].desc);
+        else
+            snprintf(store[n], 64, " -   %s (%s)", plugins[i].name, plugins[i].note);
+        lines[n] = store[n];
+        n++;
+    }
+    return n;
+}
+
+/* Plugin list: numbered, pick by number or by the plugin's key */
+static int picker_lines(const char **lines, char store[][64], int max) {
+    int n = 0;
+    lines[n++] = " plugins ";
+    lines[n++] = "";
+    if (!num_plugins) lines[n++] = " none installed, see PLUGINS.md";
+    for (int i = 0; i < num_plugins && n < max; i++) {
+        snprintf(store[n], 64, " %d%s%c  %s%s", i + 1, plugins[i].key ? "/" : "  ",
+                 plugins[i].key ? plugins[i].key : ' ', plugins[i].name, pl.idx == i ? " (running)" : "");
+        lines[n] = store[n];
+        n++;
+    }
+    return n;
+}
 
 static void command_run(int k) {
     switch (k) {
     case '?':
     case 'h':
-        help_until = time(NULL) + 5;
-        break;
+        help_until = time(NULL) + 6;
+        return;
+    case 'p':
+        picker_open = 1;
+        return;
     case 'q':
         if (lock != 1)
             finish();
-        break;
+        return;
+    case 27:
+        plugin_stop();
+        return;
     }
+    for (int i = 0; i < num_plugins; i++)
+        if (plugins[i].key == k) {
+            plugin_toggle(i);
+            return;
+        }
+}
+
+/* A key pressed while the plugin list is open */
+static void picker_key(int k) {
+    picker_open = 0;
+    if (k >= '1' && k <= '9' && k - '1' < num_plugins) { plugin_toggle(k - '1'); return; }
+    for (int i = 0; i < num_plugins; i++)
+        if (plugins[i].key == k) { plugin_toggle(i); return; }
 }
 
 /* Draw (or erase) a box of lines centered on the screen, in the theme color */
@@ -1013,10 +1423,27 @@ static void command_draw(void) {
         pending_shown = cmd_pending;
     }
 
-    int help = now < help_until;
-    if (help || help_shown) {
-        draw_box(command_help, NUM_COMMAND_HELP, !help);
-        help_shown = help;
+    const char *lines[MAX_PLUGINS + 12];
+    char store[MAX_PLUGINS + 12][64];
+    static int box_n = 0;
+    static const char *box_lines[MAX_PLUGINS + 12];
+    static char box_store[MAX_PLUGINS + 12][64];
+
+    /* Erase last frame's box (help, plugin list or flash) before drawing the next */
+    if (help_shown && box_n) draw_box(box_lines, box_n, 1);
+    help_shown = 0;
+    int n = 0;
+    if (picker_open) n = picker_lines(lines, store, MAX_PLUGINS + 12);
+    else if (now < help_until) n = command_help(lines, store, MAX_PLUGINS + 12);
+    else if (now < flash_until) { lines[0] = flash_text; n = 1; }
+    if (n) {
+        draw_box(lines, n, 0);
+        for (int i = 0; i < n; i++) {
+            snprintf(box_store[i], 64, "%s", lines[i]);
+            box_lines[i] = box_store[i];
+        }
+        box_n = n;
+        help_shown = 1;
     }
 }
 
@@ -1276,6 +1703,7 @@ if (console) {
     randnum = highnum - randmin;
 
     var_init();
+    plugin_scan();
 
     while (1) {
 #ifndef _WIN32
@@ -1316,9 +1744,13 @@ if (console) {
                 free(str);
 #endif
                 finish();
+            } else if (picker_open) {
+                picker_key(keypress);
             } else if (cmd_pending) {
                 cmd_pending = 0;
                 command_run(keypress);
+            } else if (keypress == 27) {
+                plugin_stop(); /* Esc: back to the rain */
             } else if (keypress == command_key) {
                 cmd_pending = 1;
                 cmd_since = time(NULL);
@@ -1405,6 +1837,12 @@ if (console) {
                 }
             }
         }
+        plugin_poll();
+        if (pl.idx >= 0) {
+            plugin_draw();
+            goto frame_done;
+        }
+
         for (j = 0; j <= COLS - 1; j += 2) {
             if ((count > updates[j] || asynch == 0) && pause_val == 0) {
 
@@ -1641,6 +2079,7 @@ if (console) {
                 addch(' ');
         }
 
+frame_done:
         command_draw();
         load_sample();
         int delay = update * 10;

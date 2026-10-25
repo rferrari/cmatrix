@@ -111,8 +111,15 @@ Show the command list
 .I "q"
 Quit the program
 .TP
+.I "p"
+List installed plugins
+.TP
 .I "Esc"
-Cancel
+Cancel, or close the running plugin
+.PP
+Each plugin also has its own key, e.g. ctrl+g then s for sysmon.
+Plugins live in ~/.config/glitchfall/plugins/ and in plugins/ next to the
+binary; see PLUGINS.md.
 .SH BUGS
 This program is very CPU intensive.  Don't be surprised if it eats up over
 40% of your CPU at times.

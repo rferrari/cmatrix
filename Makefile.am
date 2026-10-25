@@ -18,7 +18,9 @@ endif
 
 EXTRA_DIST =	COPYING INSTALL install-sh \
 		missing mkinstalldirs matrix.fnt \
-		matrix.psf.gz mtx.pcf glitchfall.1 cmatrix.spec
+		matrix.psf.gz mtx.pcf glitchfall.1 cmatrix.spec \
+		PLUGINS.md plugins/sysmon/run plugins/sysmon/plugin.toml \
+		plugins/_template/run plugins/_template/plugin.toml
 
 install-data-local:
 	@if test $(BUILD_FONTS) = 1; then \

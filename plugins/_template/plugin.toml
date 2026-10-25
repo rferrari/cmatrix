@@ -1,0 +1,6 @@
+name = "myplugin"
+description = "What it shows, in a few words"
+# Second key after the command key (default ctrl+g). ? h p q are built in.
+key = "m"
+# progressive: bars grow row by row; instant: full height at once
+morph = "progressive"

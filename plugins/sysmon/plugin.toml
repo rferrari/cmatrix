@@ -1,0 +1,5 @@
+name = "sysmon"
+description = "CPU, memory, disk, GPU, temperatures"
+key = "s"
+# progressive: bars grow row by row like falling rain; instant: full height at once
+morph = "progressive"

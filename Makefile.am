@@ -1,14 +1,14 @@
-bin_PROGRAMS = cmatrix
-cmatrix_SOURCES = cmatrix.c
+bin_PROGRAMS = glitchfall
+glitchfall_SOURCES = glitchfall.c
 
-man_MANS = cmatrix.1
+man_MANS = glitchfall.1
 
-# Run cmatrix from build directory
+# Run glitchfall from build directory
 .PHONY: start build
-start: cmatrix
-	@./cmatrix
+start: glitchfall
+	@./glitchfall
 
-build: cmatrix
+build: glitchfall
 
 if MATRIX_FONTS
 BUILD_FONTS = 1
@@ -18,7 +18,7 @@ endif
 
 EXTRA_DIST =	COPYING INSTALL install-sh \
 		missing mkinstalldirs matrix.fnt \
-		matrix.psf.gz mtx.pcf cmatrix.1 cmatrix.spec
+		matrix.psf.gz mtx.pcf glitchfall.1 cmatrix.spec
 
 install-data-local:
 	@if test $(BUILD_FONTS) = 1; then \

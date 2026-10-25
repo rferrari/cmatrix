@@ -1,8 +1,8 @@
-# CMake build system for CMatrix
+# CMake build system for glitchfall (fork of CMatrix)
 
 cmake_minimum_required(VERSION 2.8)
 
-project(CMatrix LANGUAGES C)
+project(glitchfall LANGUAGES C)
 set(VERSION "2.0")
 
 include(GNUInstallDirs)
@@ -64,12 +64,12 @@ if (HAVE_USE_DEFAULT_COLORS)
     add_definitions(-DHAVE_USE_DEFAULT_COLORS)
 endif()
 
-add_executable(cmatrix cmatrix.c)
+add_executable(glitchfall glitchfall.c)
 
-target_link_libraries(cmatrix ${CURSES_LIBRARIES})
+target_link_libraries(glitchfall ${CURSES_LIBRARIES})
 
-install(TARGETS cmatrix DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES cmatrix.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+install(TARGETS glitchfall DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES glitchfall.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 
 if     (UNIX)
 	foreach    (CONSOLE_FONTS_DIR ${CONSOLE_FONTS_DIRS})

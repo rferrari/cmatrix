@@ -7,18 +7,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```sh
 autoreconf -i && ./configure   # once (or: mkdir build && cd build && cmake ..)
 make                           # also: make build
-make start                     # build and run ./cmatrix from the tree
-./cmatrix --setup              # interactive theme/config setup
+make start                     # build and run ./glitchfall from the tree
+./glitchfall --setup           # interactive theme/config setup
 ```
 
 Needs ncurses headers. There is no test suite; CI (`.travis.yml`) only checks that both the autotools and CMake builds compile with gcc and clang. Keep `Makefile.am` and `CMakeLists.txt` in sync when adding sources or targets.
 
 ## Architecture
 
-Everything lives in `cmatrix.c` (single translation unit). Upstream is abishekvashok/cmatrix; the TOML config, themes and `--setup` are local additions on top of it (see `git log`).
+glitchfall is a fork of abishekvashok/cmatrix (GPL-3.0). Keep the upstream copyright notices and `COPYING`. Everything lives in `glitchfall.c` (single translation unit); the TOML config, themes, `--setup` and adaptive mode are local additions (see `git log`).
 
 - **Themes**: the static `themes[]` table (name, description, color, bold, classic, rainbow, lambda, update_delay). `NUM_THEMES` is derived from it, so adding a row is all a new theme needs.
-- **Config**: `~/.config/cmatrix/cmatrix.toml`, read by a small built-in TOML parser (`toml_parse`), with fallback to the legacy `cmatrix.conf` key=value file. `config_load`, then `config_apply` sets the global flags. CLI options parsed afterwards override the config.
+- **Config**: `~/.config/glitchfall/glitchfall.toml`, read by a small built-in TOML parser (`toml_parse`), with fallback to the legacy `cmatrix.conf` key=value file. `config_migrate_from_cmatrix()` copies a pre-rename `~/.config/cmatrix/` config on first start. `config_load`, then `config_apply` sets the global flags. CLI options parsed afterwards override the config.
 - **Startup flow in `main`**: load config → getopt → `--setup` runs `setup_interactive()` and exits → if no config file exists, setup runs automatically (first run) and exits → otherwise print a reminder and enter curses.
 - **Two output modes**: `setup_interactive()` and the usage text use plain `printf`/`fgets` *before* `initscr()`. Everything after uses curses (`nonl()`, `cbreak()`/`raw()` on Windows, `noecho()`). Output written before curses relies on the tty already being sane. A previous run that died without `finish()`/`endwin()` leaves `-onlcr -echo -icanon`, which turns the setup output into a staircase.
 - **Main loop**: polls keys with `timeout(0)`. Signals set `signal_status` and are handled in the loop: SIGWINCH calls `resize_screen()`, SIGINT/SIGQUIT call `finish()`.

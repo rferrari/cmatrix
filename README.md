@@ -1,12 +1,12 @@
-# Dev
+# glitchfall (Dev)
 
-This is a fork of [abishekvashok/cmatrix](https://github.com/abishekvashok/cmatrix) (GPL-3.0). The original README follows below, unchanged.
+**glitchfall** is a fork of [abishekvashok/cmatrix](https://github.com/abishekvashok/cmatrix) (GPL-3.0). The original README follows below, unchanged.
 
 ## What we built
 
 - **Themes**: `matrix`, `hacker`, `neon`, `retro`, `japan` (half-width katakana), `ghost`, `fire`, `ice`, `custom`.
-- **`cmatrix --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
-- **Config file**: `~/.config/cmatrix/cmatrix.toml`, under `[general]`. An old `cmatrix.conf` is migrated automatically. Command-line flags override the file.
+- **`glitchfall --setup`**: interactive theme picker plus custom settings. It runs automatically on first launch and is laid out for small terminals (10 rows × 80 columns). Before prompting, it resets a terminal left broken by a crashed run.
+- **Config file**: `~/.config/glitchfall/glitchfall.toml`, under `[general]`. On first start, an existing `~/.config/cmatrix/` config (TOML or old `cmatrix.conf`) is copied over. Command-line flags override the file.
 - **Enter quits**, the same as `q`.
 - **Adaptive mode** (on by default, Linux only):
   - Once a second it reads system CPU usage from `/proc/stat` and available memory from `/proc/meminfo`.
@@ -16,7 +16,7 @@ This is a fork of [abishekvashok/cmatrix](https://github.com/abishekvashok/cmatr
 
 ## Resource usage
 
-cmatrix **does not use the GPU**. It is a plain ncurses program that runs on the CPU and writes text to the terminal. Your terminal emulator draws that text, and kitty, for example, renders with OpenGL on the GPU. Fewer frames and characters from cmatrix also mean less GPU work for the terminal.
+glitchfall **does not use the GPU**. It is a plain ncurses program that runs on the CPU and writes text to the terminal. Your terminal emulator draws that text, and kitty, for example, renders with OpenGL on the GPU. Fewer frames and characters from glitchfall also mean less GPU work for the terminal.
 
 Measured on the japan theme in a pseudo-terminal, 4-second samples:
 
@@ -36,15 +36,15 @@ Adaptive mode, 50×200:
 | All CPUs busy | 35 KiB/s (115 KiB/s with `-A`) |
 | 5% RAM available (simulated) | about 40% of the normal number of characters |
 
-cmatrix's own memory use is fixed by the terminal size. Drawing fewer characters cuts CPU, terminal and GPU work, but it barely changes cmatrix's RAM.
+glitchfall's own memory use is fixed by the terminal size. Drawing fewer characters cuts CPU, terminal and GPU work, but it barely changes glitchfall's RAM.
 
 ## Build
 
 ```sh
 autoreconf -i && ./configure
 make
-make start        # run ./cmatrix from the source tree
-./cmatrix --setup
+make start        # run ./glitchfall from the source tree
+./glitchfall --setup
 ```
 
 ---

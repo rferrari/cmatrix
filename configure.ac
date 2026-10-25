@@ -1,7 +1,7 @@
 dnl Process this file with autoconf to produce a configure script.
 
-AC_INIT([cmatrix], [2.0], [abishekvashok@gmail.com])
-AC_CONFIG_SRCDIR([cmatrix.c])
+AC_INIT([glitchfall], [2.0], [https://github.com/rferrari/cmatrix/issues])
+AC_CONFIG_SRCDIR([glitchfall.c])
 AM_CONFIG_HEADER(config.h)
 AM_INIT_AUTOMAKE
 
@@ -65,7 +65,7 @@ then
     AC_MSG_WARN([
 *** No termcap lib available, consider getting the official ncurses
 *** distribution from ftp://ftp.gnu.org/pub/gnu/ncurses if you get
-*** errors compiling cmatrix.])
+*** errors compiling glitchfall.])
 else
     AC_MSG_RESULT("Using $CURSES_LIB_NAME as the termcap library")
 fi

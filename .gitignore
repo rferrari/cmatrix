@@ -26,7 +26,10 @@ cscope.po.out
 cscope.files
 cmatrix
 cmatrix.exe
+glitchfall
+glitchfall.exe
 *.o
 *.core
 CMakeCache.txt
 CMakeFiles/
+configure~

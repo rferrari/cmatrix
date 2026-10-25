@@ -1,8 +1,8 @@
-.TH CMatrix 1 "Mon May 3 1999"
+.TH glitchfall 1 "Oct 2026"
 .SH NAME
-CMatrix
+glitchfall \- Matrix-style terminal rain with themes (a fork of CMatrix)
 .SH SYNOPSIS
-.B cmatrix
+.B glitchfall
 [\-aAbBflohnsmVx] [\-u update] [\-C color]
 .SH DESCRIPTION
 Shows a scrolling 'Matrix' like screen in Linux
@@ -12,7 +12,7 @@ Shows a scrolling 'Matrix' like screen in Linux
 Asynchronous scroll
 .TP
 .I "\-A"
-Disable adaptive mode. By default cmatrix slows down as system CPU usage
+Disable adaptive mode. By default glitchfall slows down as system CPU usage
 rises and draws fewer characters when available memory is low (Linux only).
 .TP
 .I "\-b"
@@ -34,7 +34,7 @@ Use old-style scrolling
 Only print the shadows of letters 
 .TP
 .I "\-L"
-Locks cmatrix, Unable to quit
+Locks glitchfall, Unable to quit
 .TP
 .I "\-h, \-?"
 Print usage and exit
@@ -68,7 +68,7 @@ Use this color for matrix (default green).
 Valid colors are green, red, blue, white, yellow, cyan, magenta and black.
 .TP
 .I "\-M message"
-Add a message in the center of cmatrix
+Add a message in the center of the screen
 .TP
 .I "\-t tty"
 Set tty to use
@@ -105,4 +105,6 @@ Quit the program
 This program is very CPU intensive.  Don't be surprised if it eats up over
 40% of your CPU at times.
 .SH HOMEPAGE
-http://www.github.com/abishekvashok/cmatrix
+https://github.com/rferrari/cmatrix
+.br
+Based on CMatrix: https://github.com/abishekvashok/cmatrix

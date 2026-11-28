@@ -1244,15 +1244,12 @@ static void rain_anim_trigger(const char *buf) {
     if (strcmp(word, "wave") == 0) {
         rain_anim_type = 1;
         rain_anim_intensity = 8;
-        flash_msg("WAVE");
     } else if (strcmp(word, "enter") == 0) {
         rain_anim_type = 2;
         rain_anim_intensity = 10;
-        flash_msg("ENTER");
     } else if (i > 0) {
         rain_anim_type = 3;
         rain_anim_intensity = 4 + (rand() % 4);
-        flash_msg("PLAY");
     } else {
         return;
     }
@@ -2277,7 +2274,7 @@ if (console) {
                 rain_anim_trigger(keypad_buf);
                 keypad_len = 0;
                 keypad_until = time(NULL) + 3;
-            } else if (keypress >= 32 && keypress < 127 && keypress != 'q' && cmd_pending == 0) {
+            } else if (keypress >= 32 && keypress < 127 && cmd_pending == 0) {
                 /* Printable character: add to keypad buffer */
                 if (keypad_len < (int)sizeof(keypad_buf) - 1) {
                     keypad_buf[keypad_len++] = keypress;
@@ -2289,11 +2286,6 @@ if (console) {
 #ifdef _WIN32
                 case 3: /* Ctrl-C. Fall through */
 #endif
-                case 'q':
-                    if (lock != 1) {
-                        finish();
-                    }
-                    break;
                 case 'a':
                     asynch = 1 - asynch;
                     break;

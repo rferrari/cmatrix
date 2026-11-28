@@ -4,8 +4,9 @@ A plugin is a small program, written in any language, that glitchfall starts on 
 
 ## Opening a plugin
 
-- **Command key (default `ctrl+g`), then the plugin's key**: for example `ctrl+g`, `s` opens sysmon. The same combination closes it again.
-- **`ctrl+g`, `p`**: list installed plugins. Pick one by number or by its key.
+- **Command key (default `ctrl+g`), then the plugin's key**: for example `ctrl+g`, `j` opens sysmon. The same combination closes it again.
+- **`ctrl+g`, `/`**: list installed plugins, sorted by name. Pick one by number or by its key.
+- **`ctrl+g`, `6` to `0`**: open plugins 1 to 5 of that list.
 - **`ctrl+g`, `?`**: help, including every plugin and its key.
 - **Esc**: close the plugin and go back to the rain.
 
@@ -25,7 +26,7 @@ Each plugin folder contains:
 | `run` | The program. Must be executable (`chmod +x run`). It's started with the plugin folder as its working directory. |
 | `plugin.toml` | `name`, `description`, `key` (one character), `morph` (`progressive` or `instant`) |
 
-A plugin's key can't be `?`, `h`, `p` or `q`, and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `p` list.
+Give a plugin a right-hand key: `y u i o h l n m , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R` or a digit, which are glitchfall's own, and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
 
 ## Making one
 
@@ -48,10 +49,22 @@ Send one command per line. A frame is every line up to `end`. glitchfall shows a
 | `title <text>` | Heading at the top of the screen |
 | `bar <label> <value> <max> [unit]` | One bar. `label` has no spaces. A `value` below 0, or a `max` of 0, shows the bar as empty with `unit` (or `n/a`) as its value. `unit` `%` shows `37%`, `°C` shows `42°C`, anything else shows `value/max unit`, shortened to fit the column. |
 | `text <text>` | An info line under the bars. Up to 4 are shown, and they're dropped on small terminals. |
+| `row <text>` | One screen row for canvas mode, see below |
 | `msg <text>` | A message box in the centre for 4 seconds |
+| `reload` | Re-read `~/.config/glitchfall/glitchfall.toml` and apply it, for a plugin that changed it (see `plugins/props/run`) |
 | `end` | Show this frame |
 
 Up to 8 bars are shown.
+
+#### Canvas mode
+
+A frame with `row` lines is drawn as a canvas on top of glitchfall's own rain instead of as bars. The first `row` is the top screen row, and rows past the screen size are ignored.
+
+- A space is transparent: the rain shows through it.
+- U+00A0 (no-break space) is an opaque blank, for solid areas like a building's wall.
+- `^r` `^g` `^y` `^b` `^m` `^c` `^w` `^o` switch to red, green, yellow, blue, magenta, cyan, white or orange (orange needs a 256-colour terminal, else it's yellow). Uppercase is the bold version, `^t` goes back to the theme colour, and `^^` is a literal `^`.
+
+Send the whole frame each time. A row is cut off at 4096 bytes, so send a colour code only when the colour changes. `plugins/rainctl/run` is the example, including how to draw with the theme's rain glyphs.
 
 ### glitchfall to plugin (stdin)
 
@@ -59,7 +72,10 @@ Up to 8 bars are shown.
 |---|---|
 | `size <rows> <cols>` | Sent at start and whenever the terminal is resized |
 | `theme <name>` | Sent at start |
+| `key <k>` | A key pressed while the plugin is open: the character itself, or `space` / `tab` |
 | `quit` | The plugin is closing. Exit now. |
+
+While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key.
 
 After `quit`, glitchfall closes the pipes and sends `SIGTERM`, then `SIGKILL` if the plugin is still running 200 ms later. Reading stdin is optional.
 

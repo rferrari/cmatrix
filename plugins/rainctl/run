@@ -1,0 +1,974 @@
+#!/usr/bin/env python3
+"""glitchfall rainctl: scenes drawn in rain glyphs over the rain, from live system data.
+
+  gpu      2.5D skyline, one building per GPU engine, lit windows = its load (r: rain)
+  traffic  network traffic: outbound cars drive right, inbound drive left
+  memory   a box that fills as RAM is used; allocations fall in, frees rise out
+  gauges   sysmon's bars (CPU, memory, swap, disk, GPU, temperatures) over the rain
+
+Everything is drawn with the theme's own characters (katakana for matrix, hex
+for hacker, latin otherwise), and each cell cycles through them like the rain.
+
+Keys: 1-4 or n/tab pick a scene, space freezes it.
+
+Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
+A space lets glitchfall's rain show through, U+00A0 is an opaque blank, and
+^r ^g ^y ^b ^m ^c ^w ^o ^t set the color (uppercase = bold, o = orange, ^t = theme color).
+"""
+
+import math
+import os
+import random
+import re
+import select
+import shutil
+import sys
+import time
+
+NBSP = " "
+FRAME = 0.2  # Seconds between frames; glitchfall itself runs at 5-8 fps
+
+KANA = "".join(chr(c) for c in range(0xFF66, 0xFF9E))
+LATIN = "".join(chr(c) for c in range(33, 124))
+HEX = "0123456789ABCDEF"
+
+
+class Glyphs:
+    """The rain's character set, with a per-cell glyph that changes every few frames"""
+
+    def __init__(self):
+        self.set_theme(os.environ.get("GLITCHFALL_THEME", "matrix"))
+
+    def set_theme(self, theme):
+        classic = {"matrix": 1, "cycle": 1, "hacker": 2}.get(theme, 0)
+        if theme == "custom":
+            classic = self.config_classic()
+        self.chars = (LATIN, KANA, HEX)[classic]
+
+    @staticmethod
+    def config_classic():
+        path = os.path.expanduser("~/.config/glitchfall/glitchfall.toml")
+        try:
+            with open(path) as f:
+                m = re.search(r"^\s*classic\s*=\s*(\d)", f.read(), re.M)
+            return int(m.group(1)) if m and m.group(1) in "012" else 0
+        except OSError:
+            return 0
+
+    def at(self, x, y, tick, period=4):
+        """Same mixing as glitchfall's put_glyph(): stable for `period` frames, offset per cell"""
+        h = (x * 73856093 ^ y * 19349663) & 0xFFFFFFFF
+        h ^= ((tick + h % period) // period) * 83492791
+        h &= 0xFFFFFFFF
+        h ^= h >> 13
+        h = (h * 0x5BD1E995) & 0xFFFFFFFF
+        h ^= h >> 15
+        return self.chars[h % len(self.chars)]
+
+
+GLYPHS = Glyphs()
+
+
+class Sampler:
+    """Reads /proc once a second and keeps the deltas"""
+
+    def __init__(self):
+        self.cpu_prev = self.net_prev = self.vm_prev = None
+        self.gpu_prev = None
+        self.cores = [0.0]
+        self.cpu = 0.0
+        self.gpu_cores = [0.0]
+        self.rx = self.tx = 0.0          # bytes/s
+        self.alloc = self.freed = 0.0    # bytes/s of pages allocated / freed
+        self.mem = {}                    # /proc/meminfo in kB
+        self.last = 0.0
+        self.sample(force=True)
+        time.sleep(0.25)  # A second read, so the first frame has real deltas
+        self.sample(force=True)
+
+    @property
+    def mem_total(self):
+        return self.mem.get("MemTotal", 1)
+
+    @property
+    def mem_used(self):  # kB that can't be reclaimed: apps, kernel
+        return self.mem_total - self.mem.get("MemAvailable", self.mem.get("MemFree", 0))
+
+    @property
+    def mem_cache(self):  # kB of reclaimable cache
+        return max(0, self.mem.get("MemAvailable", 0) - self.mem.get("MemFree", 0))
+
+    @property
+    def gpu(self):
+        if self.gpu_cores:
+            return sum(self.gpu_cores) / len(self.gpu_cores)
+        return 0.0
+
+    def sample(self, force=False):
+        now = time.time()
+        if not force and now - self.last < 1.0:
+            return
+        dt = now - self.last if self.last else 1.0
+        self.last = now
+
+        cpus = []
+        with open("/proc/stat") as f:
+            for line in f:
+                if not line.startswith("cpu"):
+                    break
+                v = [int(x) for x in line.split()[1:]]
+                idle = v[3] + (v[4] if len(v) > 4 else 0)
+                cpus.append((sum(v), idle))
+        if self.cpu_prev and len(self.cpu_prev) == len(cpus):
+            use = []
+            for (t, i), (pt, pi) in zip(cpus, self.cpu_prev):
+                dtot = t - pt
+                use.append(1.0 - (i - pi) / dtot if dtot > 0 else 0.0)
+            self.cpu, self.cores = use[0], use[1:] or [use[0]]
+        self.cpu_prev = cpus
+
+        rx = tx = 0
+        with open("/proc/net/dev") as f:
+            for line in f.readlines()[2:]:
+                name, data = line.split(":", 1)
+                if name.strip() == "lo":
+                    continue
+                v = data.split()
+                rx += int(v[0])
+                tx += int(v[8])
+        if self.net_prev:
+            self.rx = max(0, rx - self.net_prev[0]) / dt
+            self.tx = max(0, tx - self.net_prev[1]) / dt
+        self.net_prev = (rx, tx)
+
+        mem = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                mem[k] = int(v.split()[0])
+        self.mem = mem
+
+        alloc = freed = 0
+        try:
+            with open("/proc/vmstat") as f:
+                for line in f:
+                    k, v = line.split()
+                    if k.startswith("pgalloc_"):
+                        alloc += int(v)
+                    elif k == "pgfree":
+                        freed += int(v)
+        except OSError:
+            pass
+        if self.vm_prev:
+            page = os.sysconf("SC_PAGE_SIZE")
+            self.alloc = max(0, alloc - self.vm_prev[0]) * page / dt
+            self.freed = max(0, freed - self.vm_prev[1]) * page / dt
+        self.vm_prev = (alloc, freed)
+
+        # GPU utilization (try multiple sources)
+        gpu_cores = []
+        try:
+            # AMD/Intel via /sys/class/drm
+            import glob
+            for path in glob.glob("/sys/class/drm/card*/device/gpu_busy_percent"):
+                with open(path) as f:
+                    val = int(f.read().strip())
+                    gpu_cores.append(val / 100.0)
+        except (OSError, ValueError):
+            pass
+        try:
+            # NVIDIA via nvidia-smi
+            import subprocess
+            out = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                stderr=subprocess.DEVNULL, timeout=0.1
+            ).decode().strip()
+            for line in out.splitlines():
+                gpu_cores.append(int(line.strip()) / 100.0)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        if not gpu_cores:
+            # Fallback: check /sys/class/drm/card*/engine/*/busy_percent
+            try:
+                import glob
+                for path in glob.glob("/sys/class/drm/card*/engine/*/busy_percent"):
+                    with open(path) as f:
+                        val = int(f.read().strip())
+                        gpu_cores.append(val / 100.0)
+            except (OSError, ValueError):
+                pass
+        if not gpu_cores:
+            gpu_cores = [0.0]
+        if self.gpu_prev and len(self.gpu_prev) == len(gpu_cores):
+            use = []
+            for i, (curr, prev) in enumerate(zip(gpu_cores, self.gpu_prev)):
+                use.append(curr)  # already a percentage 0-1
+            self.gpu_cores = use or [0.0]
+        self.gpu_prev = gpu_cores
+
+
+def human(rate):
+    for unit in ("B", "KB", "MB", "GB"):
+        if rate < 1024 or unit == "GB":
+            return f"{rate:.0f} {unit}/s" if unit == "B" else f"{rate:.1f} {unit}/s"
+        rate /= 1024
+
+
+def gib(kb):
+    return f"{kb / 1048576:.1f}"
+
+
+class Canvas:
+    """Grid of (char, color) cells; ' ' is transparent"""
+
+    def __init__(self, rows, cols):
+        self.rows, self.cols = rows, cols
+        self.cells = [[(" ", "t")] * cols for _ in range(rows)]
+
+    def put(self, y, x, ch, color="t"):
+        if 0 <= y < self.rows and 0 <= x < self.cols:
+            self.cells[y][x] = (ch, color)
+
+    def glyph(self, y, x, tick, color="t", period=4, seed=0):
+        """A rain glyph; seed ties it to something that moves, like a car"""
+        self.put(y, x, GLYPHS.at(x + seed * 7919, y, tick, period), color)
+
+    def text(self, y, x, s, color="t", opaque=True):
+        for i, ch in enumerate(s):
+            self.put(y, x + i, NBSP if opaque and ch == " " else ch, color)
+
+    def lines(self):
+        out = []
+        for row in self.cells:
+            parts, cur = [], None
+            for ch, color in row:
+                if color != cur and ch != " ":
+                    parts.append("^" + color)
+                    cur = color
+                parts.append("^^" if ch == "^" else ch)
+            out.append("".join(parts).rstrip(" "))
+        return out
+
+
+class GPU:
+    """A 2.5D skyline: one building per GPU (or GPU engine).
+    Each is a box in oblique projection: a front face whose lit windows are
+    the engine's load, a darker side face receding up and to the right, and a
+    rooftop that heats up with the engine. Solid, so the rain never shows through
+    a building; the sky is opaque too unless `r` lets the rain back in."""
+    name = "gpu"
+
+    def __init__(self, rows, cols, data):
+        self.rows, self.cols, self.data = rows, cols, data
+        self.rain = False
+        n = len(data.gpu_cores)
+        ground = rows - 1
+        top = 2 if rows > 6 else 1
+        # Depth k rows up = 2k columns right (cells are about twice as tall as wide)
+        self.k = 1 if rows < 16 else 2
+        side = 2 * self.k
+        # One building per core while each gets 4+ columns of front, else group cores
+        self.groups = max(1, min(n, (cols - 2) // (4 + side)))
+        slot = (cols - 2) // self.groups
+        x = (cols - slot * self.groups) // 2
+        tallest = max(3, ground - top - self.k)
+        self.buildings = []
+        for g in range(self.groups):
+            w = max(3, min(10, slot - side + random.randint(-1, 1)))
+            h = random.randint(max(3, tallest * 5 // 10), tallest)
+            # Floors on every other row, so windows read as bands
+            wins = [(wy, wx) for wy in range(1, h - 1) if wy % 2 == 1 for wx in range(1, w - 1)]
+            self.buildings.append({"x": x, "w": w, "h": h, "wins": wins or [(1, 1)], "lit": set()})
+            x += slot
+        # A few fixed stars for the opaque night sky
+        self.stars = [(random.randint(top, max(top, ground - tallest)), random.randrange(cols))
+                      for _ in range(cols // 12)]
+        self.tick = 0
+
+    def load(self, g):
+        cores = self.data.cores
+        per = len(cores) / self.groups
+        chunk = cores[int(g * per):int((g + 1) * per)] or cores[:1]
+        return sum(chunk) / len(chunk)
+
+    def key(self, k):
+        if k == "r":
+            self.rain = not self.rain
+
+    def step(self):
+        self.tick += 1
+        for g, b in enumerate(self.buildings):
+            want = round(self.load(g) * len(b["wins"]))
+            # Move a few windows per frame toward the target, so it flickers
+            for _ in range(max(1, len(b["wins"]) // 12)):
+                if len(b["lit"]) < want:
+                    b["lit"].add(random.choice(b["wins"]))
+                elif len(b["lit"]) > want and b["lit"]:
+                    b["lit"].discard(random.choice(list(b["lit"])))
+
+    def draw(self, c):
+        ground = self.rows - 1
+        k = self.k
+        if not self.rain:
+            for y in range(1, ground):
+                for x in range(self.cols):
+                    c.put(y, x, NBSP)
+            for y, x in self.stars:
+                if GLYPHS.at(x, y, self.tick, 9) in GLYPHS.chars[:len(GLYPHS.chars) // 3]:
+                    c.put(y, x, "·", "b")  # Twinkle: on for about a third of the time
+        for x in range(self.cols):
+            c.glyph(ground, x, self.tick, "b", period=12)  # Street
+
+        tallest = max(self.buildings, key=lambda b: b["h"])
+        # Left to right: each building's front covers its left neighbour's side face
+        for g, b in enumerate(self.buildings):
+            x0, w, h = b["x"], b["w"], b["h"]
+            load = self.load(g)
+            roof = "T" if load < 0.5 else ("Y" if load < 0.8 else "R")
+            front_top = ground - h + 1
+
+            # Side face: 2k columns, each shifted up half a row per column. Texture:
+            # floor lines that recede with it, a back edge, and darkness between
+            for j in range(2 * k):
+                x = x0 + w + j
+                s = j // 2 + 1
+                for y in range(front_top - s, ground - s + 1):
+                    up = ground - s - y  # Floors above the street, on this column
+                    if j == 2 * k - 1 or y == front_top - s:
+                        c.glyph(y, x, self.tick, "t", period=10)
+                    elif up % 2 == 0:
+                        lit = (h - 1 - up, w - 2) in b["lit"]
+                        c.glyph(y, x, self.tick, "y" if lit else "b", period=10)
+                    else:
+                        c.put(y, x, NBSP)
+
+            # Rooftop: k rows above the front, sheared right by 2 columns per row
+            for i in range(1, k + 1):
+                y = front_top - i
+                for x in range(x0 + 2 * i - 1, x0 + w + 2 * i - 1):
+                    edge = i == k or x in (x0 + 2 * i - 1, x0 + w + 2 * i - 2)
+                    if edge:
+                        c.glyph(y, x, self.tick, roof, period=6)
+                    else:
+                        c.put(y, x, NBSP)
+
+            # Front face: glyph frame, window bands inside
+            for dy in range(h):
+                y = ground - dy
+                for dx in range(w):
+                    x = x0 + dx
+                    if dy == h - 1 or dx in (0, w - 1):
+                        c.glyph(y, x, self.tick, roof if dy == h - 1 else "T", period=8)
+                    elif (h - 1 - dy, dx) in b["lit"]:
+                        c.glyph(y, x, self.tick, "Y", period=2 if load > 0.5 else 3)
+                    else:
+                        c.put(y, x, NBSP)
+
+            # Bold orange on the dark wall row between window bands, with a blank
+            # margin so lit windows don't crowd it
+            label = f"{load * 100:.0f}%"
+            if len(label) <= w - 2 and h > 3:
+                ly = front_top + 2 if h > 4 else front_top + 1
+                lx = x0 + (w - len(label)) // 2
+                for x in range(max(x0 + 1, lx - 1), min(x0 + w - 1, lx + len(label) + 1)):
+                    c.put(ly, x, NBSP)
+                c.text(ly, lx, label, "O")
+            if b is tallest:
+                ax = x0 + w // 2 + k
+                c.glyph(front_top - k - 1, ax, self.tick, "R" if self.tick % 6 < 3 else "r", period=1)
+
+    def status(self):
+        return f"GPU  gpu {self.data.gpu * 100:3.0f}%  {len(self.data.gpu_cores)} engines  r rain"
+
+
+class Traffic:
+    name = "traffic"
+
+    def __init__(self, rows, cols, data):
+        self.rows, self.cols, self.data = rows, cols, data
+        self.cars = []  # dicts: id, lane (0 out, 1 in), x, len, speed, color
+        self.tick = 0
+        self.owed = [0.0, 0.0]
+        self.ids = 0
+
+    @staticmethod
+    def rate_to_cars(rate):
+        # Log scale: ~1 car/s at 10 KB/s, ~4 at 100 MB/s
+        level = math.log10(rate + 1)
+        return max(0.0, level - 3) * 0.8 + (0.15 if rate > 200 else 0)
+
+    def step(self):
+        self.tick += 1
+        lanes = (self.data.tx, self.data.rx)
+        for lane in (0, 1):
+            self.owed[lane] += self.rate_to_cars(lanes[lane]) * FRAME
+            if self.owed[lane] >= 1:
+                level = math.log10(lanes[lane] + 1)
+                length = 3 + min(6, int(max(0, level - 4) * 2)) + random.randint(0, 1)
+                entry = -length if lane == 0 else self.cols
+                clear = all(c["lane"] != lane or abs(c["x"] - entry) > c["len"] + length + 1
+                            for c in self.cars)
+                if clear:
+                    self.ids += 1
+                    self.cars.append({"id": self.ids, "lane": lane, "x": float(entry), "len": length,
+                                      "speed": random.uniform(1.6, 2.4),
+                                      "color": random.choice("TTTCMB")})
+                    self.owed[lane] -= 1
+                self.owed[lane] = min(self.owed[lane], 3)
+        for car in self.cars:
+            car["x"] += car["speed"] if car["lane"] == 0 else -car["speed"]
+        self.cars = [c for c in self.cars if -c["len"] - 1 < c["x"] < self.cols + 1]
+
+    def draw(self, c):
+        base = self.rows - 1
+        lane_y = (base - 3, base - 1)
+        # Road edges scroll with their lane's direction; the faster the lane, the faster they flow
+        flow = [1 + int(min(3, math.log10(r + 1) / 2)) for r in (self.data.tx, self.data.rx)]
+        shift_out, shift_in = self.tick * flow[0], self.tick * flow[1]
+        for x in range(self.cols):
+            c.put(base - 4, x, GLYPHS.at(x - shift_out, base - 4, 0, 1), "t")
+            c.put(base, x, GLYPHS.at(x + shift_in, base, 0, 1), "t")
+            if (x + self.tick) % 6 < 3:
+                c.glyph(base - 2, x, self.tick, "W", period=3)
+            else:
+                c.put(base - 2, x, NBSP)
+            c.put(lane_y[0], x, NBSP)
+            c.put(lane_y[1], x, NBSP)
+        for car in self.cars:
+            y, x, n = lane_y[car["lane"]], int(car["x"]), car["len"]
+            front = n - 1 if car["lane"] == 0 else 0
+            back = 0 if car["lane"] == 0 else n - 1
+            for i in range(n):
+                col = "Y" if i == front else ("R" if i == back else car["color"])
+                # Glyph keyed to the car and the cell within it, so letters ride along
+                c.put(y, x + i, GLYPHS.at(car["id"] * 31 + i, car["lane"], self.tick, 2), col)
+        if self.rows > 7:
+            c.text(base - 5, 1, f"out {human(self.data.tx)} →", "c")
+            label = f"← in {human(self.data.rx)}"
+            c.text(base - 5, self.cols - len(label) - 1, label, "c")
+
+    def status(self):
+        return f"TRAFFIC  ↓ {human(self.data.rx)}  ↑ {human(self.data.tx)}"
+
+
+class Memory:
+    """A glyph box that fills with used memory (and cache above it).
+    Page allocations fall into it as rain streams; freed pages rise out."""
+    name = "memory"
+
+    def __init__(self, rows, cols, data):
+        self.rows, self.cols, self.data = rows, cols, data
+        self.tick = 0
+        self.drops = []  # dicts: x, y (float), up (bool), speed, len
+        self.owed = [0.0, 0.0]
+        self.shown = None  # Filled rows (float), eased toward the target
+        # Box geometry: walls at bx0 and bx1, floor at the bottom row, open top
+        labels = 22 if cols >= 60 else 0
+        inner = max(6, min(48, cols - labels - 4))
+        self.bx0 = max(0, (cols - labels - inner - 2) // 2)
+        self.bx1 = self.bx0 + inner + 1
+        self.floor = rows - 1
+        self.top = 3 if rows >= 10 else 2  # Rows above it are the sky the drops fall through
+        self.lx = self.bx1 + 3  # Labels column
+
+    @property
+    def height(self):
+        return max(1, self.floor - self.top)
+
+    @staticmethod
+    def rate_to_drops(rate):
+        # Log scale: a drop or two a second at 1 MB/s, a downpour at 1 GB/s
+        return max(0.0, math.log10(rate + 1) - 5.5) * 3
+
+    def fill(self):
+        total = self.data.mem_total
+        return self.data.mem_used / total, self.data.mem_cache / total
+
+    def step(self):
+        self.tick += 1
+        if getattr(self, '_frozen', False):
+            return
+        used, cache = self.fill()
+        target = (used + cache) * self.height
+        if self.shown is None:
+            self.shown = 0.0  # Fill up from empty on open, like sysmon's progressive bars
+        # One row per frame at most, so the box visibly fills
+        self.shown += max(-1.0, min(1.0, target - self.shown))
+
+        for i, rate in enumerate((self.data.alloc, self.data.freed)):
+            self.owed[i] = min(self.owed[i] + self.rate_to_drops(rate) * FRAME, 4)
+            while self.owed[i] >= 1:
+                self.owed[i] -= 1
+                x = random.randint(self.bx0 + 1, self.bx1 - 1)
+                if i == 0:
+                    self.drops.append({"x": x, "y": 0.0, "up": False,
+                                       "speed": random.uniform(0.8, 1.6), "len": random.randint(2, 4)})
+                else:
+                    self.drops.append({"x": x, "y": float(self.surface()), "up": True,
+                                       "speed": random.uniform(0.6, 1.2), "len": random.randint(1, 3)})
+        surface = self.surface()
+        alive = []
+        for d in self.drops:
+            d["y"] += -d["speed"] if d["up"] else d["speed"]
+            if (not d["up"] and d["y"] < surface) or (d["up"] and d["y"] > -d["len"]):
+                alive.append(d)
+        self.drops = alive
+
+    def surface(self):
+        """Screen row of the top filled row"""
+        return self.floor - max(1, math.ceil(self.shown or 0))
+
+    def draw(self, c):
+        used, cache = self.fill()
+        h = self.height
+        used_rows = used * h
+        shown = self.shown or 0.0
+        inner = range(self.bx0 + 1, self.bx1)
+
+        # Walls and floor
+        for y in range(self.top, self.floor + 1):
+            c.glyph(y, self.bx0, self.tick, "T", period=8)
+            c.glyph(y, self.bx1, self.tick, "T", period=8)
+        for x in range(self.bx0, self.bx1 + 1):
+            c.glyph(self.floor, x, self.tick, "T", period=8)
+
+        # Contents, bottom up: used memory, then cache, then empty space
+        for r in range(h - 1):
+            y = self.floor - 1 - r
+            level = shown - r  # How much of this row is filled, 0..1
+            used_level = used_rows - r
+            for i, x in enumerate(inner):
+                part = (i + 0.5) / len(inner)
+                if level >= 1 or part < level:
+                    if used_level >= 1 or part < used_level:
+                        c.glyph(y, x, self.tick, "G" if r % 2 == 0 else "g", period=6)
+                    else:
+                        c.glyph(y, x, self.tick, "c", period=10)
+                else:
+                    c.put(y, x, NBSP)
+        # The surface row churns while it's still moving
+        sy = self.surface()
+        if abs(shown - (used + cache) * h) > 0.05:
+            for x in inner:
+                if c.cells[sy][x][0] != NBSP:
+                    c.glyph(sy, x, self.tick, "W", period=1)
+
+        # Allocations rain in, frees float out: a bright head with a theme-colored trail
+        for d in self.drops:
+            hy = int(d["y"])
+            for k in range(d["len"]):
+                y = hy + k if d["up"] else hy - k
+                if 0 < y < self.floor:
+                    col = ("W" if not d["up"] else "Y") if k == 0 else ("t" if not d["up"] else "y")
+                    c.glyph(y, d["x"], self.tick, col, period=1, seed=y)
+
+        # Labels to the right of the box, when there's room
+        if self.lx + 18 <= self.cols:
+            m = self.data.mem
+            swap_used = m.get("SwapTotal", 0) - m.get("SwapFree", 0)
+            rows = [
+                (f"used  {gib(self.data.mem_used)}/{gib(self.data.mem_total)} GiB", "G"),
+                (f"cache {gib(self.data.mem_cache)} GiB", "c"),
+                (f"free  {gib(m.get('MemFree', 0))} GiB", "t"),
+                (f"swap  {gib(swap_used)}/{gib(m.get('SwapTotal', 0))} GiB", "m"),
+                (f"in  ↓ {human(self.data.alloc)}", "W"),
+                (f"out ↑ {human(self.data.freed)}", "Y"),
+            ]
+            y0 = max(self.top, self.floor - len(rows))
+            for i, (s, col) in enumerate(rows):
+                if y0 + i < self.floor:
+                    c.text(y0 + i, self.lx, s, col)
+
+    def status(self):
+        return f"MEMORY  used {self.data.mem_used / self.data.mem_total * 100:3.0f}%"
+
+    def freeze(self):
+        """Freeze the memory visualization (box, drops) but let rain continue."""
+        self._frozen = True
+
+    def unfreeze(self):
+        self._frozen = False
+        self.shown = None  # Will re-ease from current value
+
+
+ENGINE = re.compile(r"drm-engine-(\S+):\s*(\d+)\s*ns")
+
+
+def drm_engine_ns():
+    """Total busy ns per (driver, engine) across visible DRM clients (same as sysmon)"""
+    totals, seen = {}, set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            fds = os.listdir(f"/proc/{pid}/fdinfo")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                with open(f"/proc/{pid}/fdinfo/{fd}") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if "drm-engine-" not in text:
+                continue
+            client = re.search(r"drm-client-id:\s*(\d+)", text)
+            driver = re.search(r"drm-driver:\s*(\S+)", text)
+            key = (driver.group(1) if driver else "?", client.group(1) if client else f"{pid}/{fd}")
+            if key in seen:
+                continue
+            seen.add(key)
+            for engine, ns in ENGINE.findall(text):
+                totals[(key[0], engine)] = totals.get((key[0], engine), 0) + int(ns)
+    return totals
+
+
+def read_int(path):
+    try:
+        with open(path) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def temps():
+    """{'cpu': (celsius, critical), 'ssd': ...} from hwmon (same as sysmon)"""
+    found = {}
+    base = "/sys/class/hwmon"
+    try:
+        hwmons = sorted(os.listdir(base))
+    except OSError:
+        return found
+    for hw in hwmons:
+        path = os.path.join(base, hw)
+        try:
+            with open(os.path.join(path, "name")) as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        kind = {"coretemp": "cpu", "k10temp": "cpu", "zenpower": "cpu", "nvme": "ssd"}.get(name)
+        if not kind or kind in found:
+            continue
+        wanted = ("Package id 0", "Tctl", "Tdie", "Composite")
+        sensors = sorted(f[:-6] for f in os.listdir(path) if f.startswith("temp") and f.endswith("_input"))
+        pick = None
+        for t in sensors:
+            try:
+                with open(os.path.join(path, t + "_label")) as f:
+                    if f.read().strip() in wanted:
+                        pick = t
+                        break
+            except OSError:
+                pass
+        pick = pick or (sensors[0] if sensors else None)
+        value = read_int(os.path.join(path, f"{pick}_input")) if pick else None
+        if value is None:
+            continue
+        crit = read_int(os.path.join(path, f"{pick}_crit")) or read_int(os.path.join(path, f"{pick}_max")) or 100000
+        found[kind] = (value / 1000, crit / 1000)
+    return found
+
+
+def hwmon_extra():
+    """The rest of what KDE System Monitor shows: hottest core, laptop CPU sensor, RAM,
+    Wi-Fi and ACPI temperatures, fans, battery. [(label, fraction, value text)], only what exists."""
+    out = []
+    base = "/sys/class/hwmon"
+    try:
+        hwmons = sorted(os.listdir(base))
+    except OSError:
+        hwmons = []
+    by_name = {}
+    for hw in hwmons:
+        path = os.path.join(base, hw)
+        try:
+            with open(os.path.join(path, "name")) as f:
+                by_name.setdefault(f.read().strip(), []).append(path)
+        except OSError:
+            pass
+
+    def label_of(path, t):
+        try:
+            with open(os.path.join(path, t + "_label")) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def inputs(path, prefix):
+        return sorted(f[:-6] for f in os.listdir(path) if f.startswith(prefix) and f.endswith("_input"))
+
+    def temp_bar(label, celsius, crit):
+        out.append((label, min(1.0, celsius / crit), f"{celsius:.0f}°C"))
+
+    for path in by_name.get("coretemp", []):  # hottest single core
+        cores = [read_int(os.path.join(path, f"{t}_input")) for t in inputs(path, "temp") if label_of(path, t).startswith("Core")]
+        cores = [v for v in cores if v]
+        if cores:
+            crit = read_int(os.path.join(path, "temp2_crit")) or 100000
+            temp_bar("CORE", max(cores) / 1000, crit / 1000)
+    for path in by_name.get("thinkpad", []):  # the laptop's own CPU sensor and fans
+        for t in inputs(path, "temp"):
+            if label_of(path, t) == "CPU":
+                v = read_int(os.path.join(path, f"{t}_input"))
+                if v:
+                    temp_bar("TPAD", v / 1000, 100)  # the ThinkPad's own CPU sensor
+        for fan in inputs(path, "fan"):
+            rpm = read_int(os.path.join(path, f"{fan}_input"))
+            if rpm is not None:
+                top = read_int(os.path.join(path, f"{fan}_max")) or 5000  # ThinkPads report no max; 5000 rpm is full scale
+                out.append((fan.upper(), min(1.0, rpm / top), f"{rpm / 1000:.1f}k"))  # rpm in thousands: fits narrow columns
+    ram = []
+    for path in by_name.get("spd5118", []):  # one per RAM module; show the warmest
+        v = read_int(os.path.join(path, "temp1_input"))
+        if v:
+            ram.append((v, read_int(os.path.join(path, "temp1_crit")) or 85000))
+    if ram:
+        v, crit = max(ram)
+        temp_bar("RAM", v / 1000, crit / 1000)
+    for name, label in (("iwlwifi_1", "WIFI"), ("acpitz", "ACPI")):
+        for path in by_name.get(name, [])[:1]:
+            v = read_int(os.path.join(path, "temp1_input"))
+            if v:
+                temp_bar(label, v / 1000, (read_int(os.path.join(path, "temp1_crit")) or 100000) / 1000)
+
+    bat = "/sys/class/power_supply/BAT0"
+    cap = read_int(os.path.join(bat, "capacity"))
+    if cap is not None:
+        out.append(("BAT", cap / 100, f"{cap}%"))
+        uw = read_int(os.path.join(bat, "power_now"))
+        if uw is not None:
+            out.append(("PWR", min(1.0, uw / 60e6), f"{uw / 1e6:.1f}W"))  # 60 W full scale
+    return out
+
+
+class Gauges:
+    """sysmon's bars as glyph columns over the rain. Like sysmon's progressive
+    morph, each column moves one row per frame toward its value, with a white head."""
+    name = "gauges"
+
+    def __init__(self, rows, cols, data):
+        self.rows, self.cols, self.data = rows, cols, data
+        self.tick = 0
+        self.shown = {}  # label -> fraction drawn
+        self.bars = []   # (label, fraction, value text)
+        self.last = 0.0
+        self.rain = True  # r hides/shows the rain behind the gauges, like the city
+
+    def measure(self):
+        now = time.monotonic()
+        if now - self.last < 1.0 and self.bars:
+            return
+        d = self.data
+        bars = [("CPU", d.cpu, f"{d.cpu * 100:.0f}%"),
+                ("MEM", d.mem_used / d.mem_total, f"{gib(d.mem_used)}G")]
+        swap_total = d.mem.get("SwapTotal", 0)
+        if swap_total:
+            swap = swap_total - d.mem.get("SwapFree", 0)
+            bars.append(("SWAP", swap / swap_total, f"{gib(swap)}G"))
+        disk = shutil.disk_usage("/")
+        bars.append(("DISK", disk.used / disk.total, f"{disk.used / disk.total * 100:.0f}%"))
+        gpu = drm_engine_ns()
+        if self.gpu_prev and gpu:
+            dt = now - self.gpu_prev[1]
+            busy = [(ns - self.gpu_prev[0].get(k, ns)) / (dt * 1e9) for k, ns in gpu.items()]
+            g = min(1.0, max(busy))
+            bars.append(("GPU", g, f"{g * 100:.0f}%"))
+        self.gpu_prev = (gpu, now)
+        for kind, (t, crit) in temps().items():
+            bars.append(({"cpu": "PKG", "ssd": "SSD"}.get(kind, kind.upper()), t / crit, f"{t:.0f}°C"))  # PKG: CPU package sensor
+        bars += hwmon_extra()
+        self.bars = bars
+        self.last = now
+
+    def key(self, k):
+        if k == "r":
+            self.rain = not self.rain
+
+    def step(self):
+        self.tick += 1
+        self.measure()
+        height = max(1, self.rows - 4)
+        for label, frac, _ in self.bars:
+            cur = self.shown.get(label, 0.0)
+            stepsize = 1 / height
+            self.shown[label] = min(frac, cur + stepsize) if cur < frac else max(frac, cur - stepsize)
+
+    def draw(self, c):
+        if not self.bars:
+            return
+        if not self.rain:
+            for y in range(1, self.rows):
+                for x in range(self.cols):
+                    c.put(y, x, NBSP)
+        bottom = self.rows - 3  # Two label rows under the columns
+        height = max(1, bottom - 1)
+        n = len(self.bars)
+        for b, (label, frac, value) in enumerate(self.bars):
+            # Spread the columns over the full width: each gets cols/n, the remainder shared out
+            left = b * self.cols // n
+            colw = (b + 1) * self.cols // n - left
+            bw = max(1, min(10, colw - 2))
+            x0 = left + (colw - bw) // 2
+            shown = self.shown.get(label, 0.0)
+            filled = int(shown * height + 0.5)
+            growing = shown < frac - 1e-6
+            if label == "BAT":  # a full battery is good: warn when it runs low
+                hot = "R" if frac < 0.15 else ("Y" if frac < 0.3 else None)
+            else:
+                hot = "R" if frac > 0.9 else ("Y" if frac > 0.75 else None)
+            for r in range(filled):
+                head = growing and r == filled - 1
+                # Columns in the theme colour; warnings switch to yellow/red
+                col = "W" if head else (hot or ("T" if r % 2 == 0 else "t"))
+                for x in range(x0, x0 + bw):
+                    c.glyph(bottom - r, x, self.tick, col, period=1 if head else 4)
+            # Opaque label and value rows across the column, so no rain glyph sits next to a number
+            # (a stray glyph before "5%" read as "45%")
+            last = b == n - 1
+            for row in (bottom + 1, bottom + 2):
+                c.text(row, left, " " * (colw + (1 if last else 0)))  # +1: a space after the last value too
+            room = max(1, colw - 1)  # keep a blank column between neighbours
+            if len(value) > room:
+                value = re.sub(r"(\d+)\.(\d)", lambda m: str(round(float(m.group(0)))), value)  # 18.4G -> 18G
+            label, value = label[:room], value[:room]
+            c.text(bottom + 1, left + (colw - len(label)) // 2, label, "T")  # labels in the theme colour
+            c.text(bottom + 2, left + (colw - len(value)) // 2, value, "G")  # values always green
+
+    def status(self):
+        return "GAUGES  r rain"
+
+
+class Band:
+    """A horizontal slice of a Canvas that a scene can draw into as if it were the whole screen"""
+
+    def __init__(self, parent, y0, rows):
+        self.parent, self.y0, self.rows, self.cols = parent, y0, rows, parent.cols
+
+    @property
+    def cells(self):
+        return self.parent.cells[self.y0:self.y0 + self.rows]
+
+    def put(self, y, x, ch, color="t"):
+        if 0 <= y < self.rows:
+            self.parent.put(self.y0 + y, x, ch, color)
+
+    def glyph(self, y, x, tick, color="t", period=4, seed=0):
+        self.put(y, x, GLYPHS.at(x + seed * 7919, self.y0 + y, tick, period), color)
+
+    def text(self, y, x, s, color="t", opaque=True):
+        for i, ch in enumerate(s):
+            self.put(y, x + i, NBSP if opaque and ch == " " else ch, color)
+
+
+class All:
+    """Every scene at once, one band each from top to bottom, with the rain running behind them all.
+    Made for a full terminal: glitchfall -R 0. Each band needs 6 rows; bands that don't fit are dropped."""
+    name = "all"
+    KINDS = None  # set after SCENES exists
+
+    def __init__(self, rows, cols, data):
+        self.rows, self.cols = rows, cols
+        fit = max(1, min(len(All.KINDS), (rows - 1) // 6))  # row 0 is the status line
+        self.h = (rows - 1) // fit
+        self.parts = []
+        for i, kind in enumerate(All.KINDS[:fit]):
+            part = kind(self.h, cols, data)
+            if hasattr(part, "rain"):
+                part.rain = True  # let the rain through everywhere
+            self.parts.append(part)
+
+    def key(self, k):
+        for part in self.parts:
+            if hasattr(part, "key"):
+                part.key(k)
+
+    def step(self):
+        for part in self.parts:
+            part.step()
+
+    def draw(self, c):
+        for i, part in enumerate(self.parts):
+            band = Band(c, 1 + i * self.h, self.h)
+            part.draw(band)
+            band.text(0, 1, f" {part.status()} ", "T")  # each band's own title on its first row
+
+    def status(self):
+        return f"ALL  {len(self.parts)} scenes"
+
+
+SCENES = [GPU, Traffic, Memory, Gauges]
+All.KINDS = list(SCENES)
+SCENES.append(All)
+
+
+def main():
+    rows = int(os.environ.get("GLITCHFALL_ROWS", "24"))
+    cols = int(os.environ.get("GLITCHFALL_COLS", "80"))
+    data = Sampler()
+    index, frozen, scene = 0, False, None
+    pending = b""
+    last = 0.0
+
+    while True:
+        # os.read, not sys.stdin: Python's buffering hides lines from select()
+        ready, _, _ = select.select([0], [], [], max(0.0, FRAME - (time.time() - last)))
+        if ready:
+            chunk = os.read(0, 4096)
+            if not chunk:
+                return
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                words = line.decode(errors="replace").split()
+                if not words:
+                    continue
+                if words[0] == "quit":
+                    return
+                if words[0] == "size" and len(words) == 3:
+                    rows, cols = int(words[1]), int(words[2])
+                    scene = None
+                elif words[0] == "theme" and len(words) == 2:
+                    GLYPHS.set_theme(words[1])
+                elif words[0] == "key" and len(words) == 2:
+                    k = words[1]
+                    if k.isdigit() and 1 <= int(k) <= len(SCENES):
+                        index, scene = int(k) - 1, None
+                    elif k in ("n", "tab"):
+                        index, scene = (index + 1) % len(SCENES), None
+                    elif k == "space":
+                        if isinstance(scene, Memory):
+                            if getattr(scene, '_frozen', False):
+                                scene.unfreeze()
+                            else:
+                                scene.freeze()
+                        else:
+                            frozen = not frozen
+                    elif scene is not None and hasattr(scene, "key"):
+                        scene.key(k)  # Scene-specific keys, like r in cpu
+
+        if time.time() - last < FRAME:
+            continue
+        last = time.time()
+        data.sample()
+        if scene is None:
+            scene = SCENES[index](rows, cols, data)
+        if not frozen:
+            scene.step()
+
+        canvas = Canvas(rows, cols)
+        if rows >= 6 and cols >= 20:
+            scene.draw(canvas)
+        hint = (f"memory: space freezes box" if isinstance(scene, Memory) else f"gpu/traffic/memory/gauges  space freeze") + ("  [frozen]" if (isinstance(scene, Memory) and getattr(scene, '_frozen', False)) or frozen else "")
+        status = scene.status()
+        canvas.text(0, 0, f" {status} ", "T")
+        if len(status) + len(hint) + 4 < cols:
+            canvas.text(0, cols - len(hint) - 1, hint, "t")
+
+        out = ["title rainctl"] + ["row " + line for line in canvas.lines()] + ["end"]
+        sys.stdout.write("\n".join(out) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass

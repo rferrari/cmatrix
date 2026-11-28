@@ -107,11 +107,13 @@ Change the color of the matrix to the corresponding color:
 .I "A"
 Toggle adaptive mode
 .TP
-.I "q, Enter"
+.I "q"
 Quit the program
 .SS COMMAND KEY
 Press the command key (default ctrl+g, set with \-\-setup or
 command_key in the config file), then:
+The left side of the keyboard is for glitchfall itself, the right side for
+plugins.
 .TP
 .I "?"
 Show the command list
@@ -119,13 +121,44 @@ Show the command list
 .I "q"
 Quit the program
 .TP
-.I "p"
+.I "/"
 List installed plugins
+.TP
+.I "1"
+Next theme
+.TP
+.I "2"
+Next speed
+.TP
+.I "3"
+Next density
+.TP
+.I "4"
+Toggle adaptive mode
+.TP
+.I "5, R"
+Reload the config file
+.TP
+.I "6\-0"
+Open plugins 1 to 5 of the plugin list
+.TP
+.I "k"
+Open rainctl GPU scene
+.TP
+.I "l"
+Open rainctl TRAFFIC scene
+.TP
+.I "m"
+Open rainctl MEMORY scene
+.TP
+.I "n"
+Open rainctl GAUGES scene
 .TP
 .I "Esc"
 Cancel, or close the running plugin
 .PP
-Each plugin also has its own key, e.g. ctrl+g then s for sysmon.
+Each plugin also has its own key, e.g. ctrl+g then p for props (settings
+and profiles), j for sysmon, k for rainctl.
 Plugins live in ~/.config/glitchfall/plugins/ and in plugins/ next to the
 binary; see PLUGINS.md.
 .SH BUGS

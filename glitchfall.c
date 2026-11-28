@@ -35,6 +35,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <locale.h>
+#include <wctype.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -565,7 +566,7 @@ static const char *cmdkey_in_use(int k) {
     switch (k) {
     case 0:    return "NUL, not reliable";
     case '\r':
-    case '\n': return "same code as Enter, quits glitchfall";
+    case '\n': return "same code as Enter (no-op)";
     case '\t': return "same code as Tab";
     case 8:
     case 127:  return "same code as Backspace";
@@ -692,8 +693,10 @@ static void banner_flush(void) {
                 if (pair > 0) pair_content(pair, &fg, &bg);
                 len += snprintf(out + len, sizeof(out) - len, "\033[0%s%s",
                                 attr & A_BOLD ? ";1" : "", attr & A_REVERSE ? ";7" : "");
-                if (fg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 30 + fg);
-                if (bg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 40 + bg);
+                if (fg >= 8) len += snprintf(out + len, sizeof(out) - len, ";38;5;%d", fg); /* Orange */
+                else if (fg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 30 + fg);
+                if (bg >= 8) len += snprintf(out + len, sizeof(out) - len, ";48;5;%d", bg);
+                else if (bg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 40 + bg);
                 out[len++] = 'm';
                 cur_attr = attr;
                 cur_pair = pair;
@@ -1171,6 +1174,9 @@ static void setup_show_reminder(void) {
 #define MAX_PLUGINS 16
 #define MAX_BARS 8
 #define MAX_TEXT 4
+#define MAX_ROWS 128  /* Canvas rows a plugin can send per frame */
+#define PAIR_ORANGE 8 /* Canvas ^o: colour 208 on 256-colour terminals, else yellow */
+#define ROW_BYTES 4096 /* Glyph-drawn rows: 3-byte kana plus a color code per cell */
 
 typedef struct {
     char name[32];
@@ -1195,19 +1201,28 @@ static struct {
     int idx;         /* Running plugin, -1 for none */
     pid_t pid;
     int in_fd, out_fd;
-    char buf[4096];
+    char buf[ROW_BYTES * 4];
     size_t len;
     char title[64];
     plugin_bar_t bars[MAX_BARS], next_bars[MAX_BARS];
     int nbars, next_nbars;
     char text[MAX_TEXT][128], next_text[MAX_TEXT][128];
     int ntext, next_ntext;
+    int ncanvas, next_ncanvas; /* Canvas mode when ncanvas > 0 */
     int rows, cols;  /* Size last sent to the plugin */
 } pl = { .idx = -1, .pid = -1, .in_fd = -1, .out_fd = -1 };
+
+/* Canvas rows, outside pl so they stay in .bss */
+static char pl_canvas[MAX_ROWS][ROW_BYTES], pl_next_canvas[MAX_ROWS][ROW_BYTES];
 
 static char flash_text[128];
 static time_t flash_until = 0;
 static int picker_open = 0;
+
+/* Keypad overlay: shows recent keypresses in QWERTY layout */
+static char keypad_buf[32];
+static int keypad_len = 0;
+static time_t keypad_until = 0;
 
 static void flash_msg(const char *text) {
     snprintf(flash_text, sizeof(flash_text), " %s ", text);
@@ -1241,7 +1256,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?hpq", k)) {
+        if (k > 0 && strchr("?/qR0123456789", k)) {
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1252,6 +1267,11 @@ static void plugin_scan_dir(const char *base) {
         num_plugins++;
     }
     closedir(d);
+}
+
+/* By name: the list numbers and the 6-0 slots follow this order */
+static int plugin_cmp(const void *a, const void *b) {
+    return strcmp(((const plugin_t *) a)->name, ((const plugin_t *) b)->name);
 }
 
 static void plugin_scan(void) {
@@ -1270,6 +1290,7 @@ static void plugin_scan(void) {
             plugin_scan_dir(base);
         }
     }
+    qsort(plugins, num_plugins, sizeof(plugins[0]), plugin_cmp);
 }
 
 static void plugin_send(const char *fmt, ...) {
@@ -1334,6 +1355,7 @@ static void plugin_start(int idx) {
     close(to[0]);
     close(from[1]);
     fcntl(from[0], F_SETFL, O_NONBLOCK);
+    fcntl(to[1], F_SETFL, O_NONBLOCK); /* A plugin that never reads stdin can't block us */
     signal(SIGPIPE, SIG_IGN);
 
     memset(&pl, 0, sizeof(pl));
@@ -1349,6 +1371,21 @@ static void plugin_start(int idx) {
 }
 
 /* Handle one protocol line from the plugin */
+/* Re-read the config file and apply it; quiet when a plugin asked for it */
+static void config_reload(int quiet) {
+    cmatrix_config_t config = {0};
+    config.adaptive = 1;
+    config.max_rows = 10;
+    config.command_key = command_key;
+    if (config_load(&config)) {
+        config_apply(&config);
+        charset_init(); /* classic may have changed */
+        if (!quiet) flash_msg("config reloaded");
+    } else {
+        flash_msg("config reload failed");
+    }
+}
+
 static void plugin_line(char *line) {
     char *arg = strchr(line, ' ');
     if (arg) *arg++ = '\0'; else arg = line + strlen(line);
@@ -1368,8 +1405,12 @@ static void plugin_line(char *line) {
         }
     } else if (strcmp(line, "text") == 0 && pl.next_ntext < MAX_TEXT) {
         snprintf(pl.next_text[pl.next_ntext++], sizeof(pl.text[0]), "%s", arg);
+    } else if (strcmp(line, "row") == 0 && pl.next_ncanvas < MAX_ROWS) {
+        snprintf(pl_next_canvas[pl.next_ncanvas++], ROW_BYTES, "%s", arg);
     } else if (strcmp(line, "msg") == 0) {
         flash_msg(arg);
+    } else if (strcmp(line, "reload") == 0) {
+        config_reload(1); /* The plugin changed the config file */
     } else if (strcmp(line, "end") == 0) {
         for (int i = 0; i < pl.next_nbars; i++) {
             int keep = i < pl.nbars && strcmp(pl.bars[i].label, pl.next_bars[i].label) == 0;
@@ -1378,10 +1419,20 @@ static void plugin_line(char *line) {
         }
         memcpy(pl.bars, pl.next_bars, sizeof(pl.bars));
         memcpy(pl.text, pl.next_text, sizeof(pl.text));
+        if (pl.next_ncanvas && !pl.ncanvas) clear(); /* Drop the bars screen; rain skips odd columns */
+        memcpy(pl_canvas, pl_next_canvas, pl.next_ncanvas * sizeof(pl_canvas[0]));
         pl.nbars = pl.next_nbars;
         pl.ntext = pl.next_ntext;
-        pl.next_nbars = pl.next_ntext = 0;
+        pl.ncanvas = pl.next_ncanvas;
+        pl.next_nbars = pl.next_ntext = pl.next_ncanvas = 0;
     }
+}
+
+/* Forward a keypress to the running plugin */
+static void plugin_send_key(int k) {
+    if (k == ' ') plugin_send("key space\n");
+    else if (k == '\t') plugin_send("key tab\n");
+    else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
 /* Read whatever the plugin has written; stop it if it exited */
@@ -1421,6 +1472,7 @@ static void plugin_scan(void) {}
 static void plugin_stop(void) {}
 static void plugin_start(int idx) { (void) idx; flash_msg("plugins need a POSIX system"); }
 static void plugin_poll(void) {}
+static void plugin_send_key(int k) { (void) k; }
 #endif
 
 /* One glyph of the active character set, stable for a few frames per cell */
@@ -1459,6 +1511,13 @@ static void plugin_draw(void) {
     if (bottom - top < 4) { ntext = 0; bottom = LINES - 3; top = 1; } /* Small terminal: bars first */
     int height = bottom - top + 1;
     if (pl.nbars == 0 || height < 1) {
+        if (pl.ntext) { /* Text only: show it instead of the placeholder */
+            attron(COLOR_PAIR(mcolor));
+            for (int i = 0; i < pl.ntext; i++)
+                put_centered(LINES / 2 - pl.ntext / 2 + i, 0, COLS, pl.text[i]);
+            attroff(COLOR_PAIR(mcolor));
+            return;
+        }
         put_centered(LINES / 2, 0, COLS, "waiting for data...");
         return;
     }
@@ -1510,6 +1569,60 @@ static void plugin_draw(void) {
     for (int i = 0; i < ntext; i++)
         put_centered(LINES - ntext + i, 0, COLS, pl.text[i]);
     attroff(COLOR_PAIR(mcolor));
+}
+
+/* Canvas mode: the plugin's rows drawn over the rain. A space lets the rain
+ * show through and U+00A0 is an opaque blank. ^r ^g ^y ^b ^m ^c ^w ^o pick a
+ * color (uppercase for bold, o is orange), ^t goes back to the theme color, ^^ is a ^. */
+static void plugin_overlay(void) {
+    static unsigned char *drawn = NULL; /* Cells covered last frame */
+    static int dl = 0, dc = 0;
+    static wchar_t w[ROW_BYTES];
+
+    if (dl != LINES || dc != COLS) {
+        free(drawn);
+        drawn = calloc((size_t) LINES * COLS, 1);
+        dl = LINES;
+        dc = COLS;
+    }
+    if (!drawn) return;
+    for (int y = 0; y < LINES; y++) {
+        size_t n = y < pl.ncanvas ? mbstowcs(w, pl_canvas[y], ROW_BYTES - 1) : 0;
+        if (n == (size_t) -1) n = 0;
+        w[n] = 0;
+        int x = 0, color = mcolor, attr = 0;
+        for (wchar_t *c = w; *c && x < COLS; c++) {
+            if (*c == L'^' && c[1] && c[1] != L'^') {
+                const char *codes = "rgybmcwto", *hit = strchr(codes, towlower(*++c));
+                static const int pal[] = {COLOR_RED, COLOR_GREEN, COLOR_YELLOW, COLOR_BLUE,
+                                          COLOR_MAGENTA, COLOR_CYAN, COLOR_WHITE, -1, PAIR_ORANGE};
+                if (hit && *c < 128) {
+                    color = pal[hit - codes] < 0 ? mcolor : pal[hit - codes];
+                    attr = iswupper(*c) ? A_BOLD : 0;
+                }
+                continue;
+            }
+            if (*c == L'^' && c[1] == L'^') c++; /* ^^ */
+            unsigned char *d = &drawn[y * COLS + x];
+            if (*c == L' ') {
+                /* The rain only repaints even columns, so blank odd ones we covered */
+                if (*d && (x & 1)) mvaddch(y, x, ' ');
+                *d = 0;
+            } else {
+                wchar_t s[2] = { *c == 0xA0 ? L' ' : *c, 0 };
+                attron(COLOR_PAIR(color) | attr);
+                mvaddwstr(y, x, s);
+                attroff(COLOR_PAIR(color) | attr);
+                *d = 1;
+            }
+            x++;
+        }
+        for (; x < COLS; x++) {
+            unsigned char *d = &drawn[y * COLS + x];
+            if (*d && (x & 1)) mvaddch(y, x, ' ');
+            *d = 0;
+        }
+    }
 }
 
 static int theme_index(const char *name) {
@@ -1576,15 +1689,15 @@ static int command_help(const char **lines, char store[][64], int max) {
     static const char *fixed[] = {
         " glitchfall commands ",
         "",
-        " ?   this help",
-        " p   plugin list",
-        " q   quit",
-        " Esc back to the rain / cancel",
+        " ? help   / plugin list   q quit   Esc back",
+        " 1 theme  2 speed  3 density  4 adaptive  5/R reload",
+        " 6-0 plugins 1-5 of the list, or the plugin's key:",
     };
+    int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
     int n = 0;
     for (int i = 0; i < (int) (sizeof(fixed) / sizeof(fixed[0])) && n < max; i++)
-        lines[n++] = fixed[i];
-    if (num_plugins && n < max) lines[n++] = "";
+        if (roomy || fixed[i][0]) lines[n++] = fixed[i];
+    if (roomy && num_plugins && n < max) lines[n++] = "";
     for (int i = 0; i < num_plugins && n < max; i++) {
         if (plugins[i].key)
             snprintf(store[n], 64, " %c   %s: %s", plugins[i].key, plugins[i].name, plugins[i].desc);
@@ -1611,13 +1724,35 @@ static int picker_lines(const char **lines, char store[][64], int max) {
     return n;
 }
 
+/* ctrl+g 2 and 3: step through a few speeds and densities, until the next theme change */
+static void speed_next(void) {
+    static const int delays[] = {6, 10, 14, 20, 30}; /* x10 ms per frame */
+    int n = sizeof(delays) / sizeof(delays[0]), i = 0;
+    char text[32];
+    while (i < n && delays[i] <= update) i++;
+    update = delays[i % n];
+    snprintf(text, sizeof(text), "speed: %d0 ms/frame", update);
+    flash_msg(text);
+}
+
+static void density_next(void) {
+    static const int steps[] = {35, 50, 70, 100}; /* Percent of columns */
+    int n = sizeof(steps) / sizeof(steps[0]), i = 0;
+    char text[32];
+    while (i < n && steps[i] <= (int) (theme_density * 100 + 0.5)) i++;
+    theme_density = steps[i % n] / 100.0;
+    snprintf(text, sizeof(text), "density: %d%%", steps[i % n]);
+    flash_msg(text);
+}
+
+/* The second key after the command key. Left of the keyboard (1-5) is the
+ * system, the right hand (6-0 slots and letters) is plugins. */
 static void command_run(int k) {
     switch (k) {
     case '?':
-    case 'h':
         help_until = time(NULL) + 6;
         return;
-    case 'p':
+    case '/':
         picker_open = 1;
         return;
     case 'q':
@@ -1627,6 +1762,46 @@ static void command_run(int k) {
     case 27:
         plugin_stop();
         return;
+    case '1':
+        theme_next();
+        return;
+    case '2':
+        speed_next();
+        return;
+    case '3':
+        density_next();
+        return;
+    case '4':
+        adaptive = !adaptive;
+        flash_msg(adaptive ? "adaptive: on" : "adaptive: off");
+        return;
+    case '5':
+    case 'R': /* Shift+R, the old reload key */
+        config_reload(0);
+        return;
+    case '6': case '7': case '8': case '9': case '0': {
+        int slot = k == '0' ? 4 : k - '6'; /* Plugins 1-5 in the list */
+        if (slot < num_plugins) plugin_toggle(slot);
+        else flash_msg("no plugin in that slot");
+        return;
+    }
+    case 'k': /* rainctl: city -> cpu */
+    case 'l': /* rainctl: highway -> network */
+    case 'm': /* rainctl: memory */
+    case 'n': { /* rainctl: gauges */
+        int scene = (k == 'k') ? '1' : (k == 'l') ? '2' : (k == 'm') ? '3' : '4';
+        for (int i = 0; i < num_plugins; i++) {
+            if (strcmp(plugins[i].name, "rainctl") == 0) {
+                if (pl.idx != i) {
+                    plugin_start(i);
+                }
+                plugin_send_key(scene);
+                return;
+            }
+        }
+        flash_msg("rainctl plugin not found");
+        return;
+    }
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {
@@ -1859,7 +2034,7 @@ int main(int argc, char *argv[]) {
         exit(0);
     }
 
-    setup_show_reminder();
+    /* Config exists - skip reminder */
 
     /* Clear TERM variable on Windows */
 #ifdef _WIN32
@@ -1874,6 +2049,9 @@ int main(int argc, char *argv[]) {
         setenv("TERM", "linux", 1);
 #endif
     }
+    /* Start on a clean screen, the band at the top. 2J pushes what was on
+     * screen into scrollback in most terminals; never 3J, which erases it. */
+    if (isatty(STDOUT_FILENO) && fputs("\033[H\033[2J", stdout) >= 0) fflush(stdout);
     if (tty) {
         FILE *ftty = fopen(tty, "r+");
         if (!ftty) {
@@ -1945,6 +2123,7 @@ if (console) {
             init_pair(COLOR_MAGENTA, COLOR_MAGENTA, -1);
             init_pair(COLOR_BLUE, COLOR_BLUE, -1);
             init_pair(COLOR_YELLOW, COLOR_YELLOW, -1);
+            init_pair(PAIR_ORANGE, COLORS >= 256 ? 208 : COLOR_YELLOW, -1);
         } else {
 #else
         { /* Hack to deal the after effects of else in HAVE_USE_DEFAULT_COLOURS */
@@ -1957,6 +2136,7 @@ if (console) {
             init_pair(COLOR_MAGENTA, COLOR_MAGENTA, COLOR_BLACK);
             init_pair(COLOR_BLUE, COLOR_BLUE, COLOR_BLACK);
             init_pair(COLOR_YELLOW, COLOR_YELLOW, COLOR_BLACK);
+            init_pair(PAIR_ORANGE, COLORS >= 256 ? 208 : COLOR_YELLOW, COLOR_BLACK);
         }
     }
 
@@ -2024,16 +2204,17 @@ if (console) {
             } else if (keypress == command_key) {
                 cmd_pending = 1;
                 cmd_since = time(NULL);
+            } else if (pl.idx >= 0 && keypress != 'q' && keypress != '\r' && keypress != '\n') {
+                plugin_send_key(keypress); /* The plugin owns the keys, except quit */
             } else {
                 switch (keypress) {
 #ifdef _WIN32
                 case 3: /* Ctrl-C. Fall through */
 #endif
-                case '\r': /* Enter (nonl() delivers CR). Fall through */
-                case '\n': /* Fall through */
                 case 'q':
-                    if (lock != 1)
+                    if (lock != 1) {
                         finish();
+                    }
                     break;
                 case 'a':
                     asynch = 1 - asynch;
@@ -2108,7 +2289,7 @@ if (console) {
             }
         }
         plugin_poll();
-        if (pl.idx >= 0) {
+        if (pl.idx >= 0 && pl.ncanvas == 0) {
             plugin_draw();
             goto frame_done;
         }
@@ -2326,6 +2507,8 @@ if (console) {
                 }
             }
         }
+
+        if (pl.idx >= 0) plugin_overlay(); /* Canvas plugin: scene over the rain */
 
         //check if -M and/or -L was used
         if (msg && msg[0] != '\0') {

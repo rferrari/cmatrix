@@ -1,0 +1,4 @@
+name = "rainctl"
+description = "gpu: 2.5D skyline per engine | traffic: network highway | memory: RAM box | gauges: sysmon bars"
+key = "k"
+morph = "instant"

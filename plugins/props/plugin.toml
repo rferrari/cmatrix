@@ -1,0 +1,4 @@
+name = "props"
+description = "settings: change them live, swipe between saved profiles"
+key = "p"
+morph = "instant"

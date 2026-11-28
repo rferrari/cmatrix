@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""glitchfall props: change settings live, and swipe between saved config profiles.
+
+  j/k   move            h/l or space   change the value (applies at once)
+  [ ]   previous/next profile           s   save the current settings as a profile
+
+Every change rewrites ~/.config/glitchfall/glitchfall.toml and sends `reload`,
+which makes glitchfall re-read it. Profiles are whole config files in
+~/.config/glitchfall/profiles/. The first swipe saves the current config as
+`autosave` if no profile has it yet, so swiping never loses settings.
+
+Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
+"""
+
+import os
+import re
+import select
+import sys
+import time
+
+NBSP = " "
+FRAME = 0.2
+CONFIG_DIR = os.path.expanduser("~/.config/glitchfall")
+CONFIG = os.path.join(CONFIG_DIR, "glitchfall.toml")
+PROFILES = os.path.join(CONFIG_DIR, "profiles")
+
+KANA = "".join(chr(c) for c in range(0xFF66, 0xFF9E))
+LATIN = "".join(chr(c) for c in range(33, 124))
+HEX = "0123456789ABCDEF"
+
+COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+CHARSETS = ["latin", "katakana", "hex"]
+# Preset looks, copied from themes[] in glitchfall.c (keep in sync):
+# name: (color, bold, classic, rainbow, lambda, update_delay)
+PRESETS = {
+    "matrix": (2, 0, 1, 0, 0, 14),
+    "hacker": (2, 1, 2, 0, 0, 12),
+    "neon": (6, 1, 0, 1, 1, 12),
+    "retro": (3, 0, 0, 0, 0, 20),
+    "ghost": (7, 0, 0, 0, 0, 20),
+    "fire": (1, 1, 0, 0, 0, 12),
+    "ice": (4, 0, 0, 0, 1, 16),
+    "pulse": (7, 0, 0, 0, 0, 20),
+    "cycle": (2, 0, 1, 0, 0, 14),
+}
+THEMES = list(PRESETS) + ["custom"]
+LOOK = ("color", "bold", "classic", "rainbow", "lambda", "update_delay")
+
+
+class Setting:
+    def __init__(self, key, label, choices=None, lo=None, hi=None, step=1, look=False, note=""):
+        self.key, self.label = key, label
+        self.choices = choices  # list of (stored value, shown text)
+        self.lo, self.hi, self.step = lo, hi, step
+        self.look = look        # Only used by the custom theme
+        self.note = note
+
+    def show(self, value):
+        if self.choices:
+            for v, text in self.choices:
+                if str(v) == str(value):
+                    return text
+        return str(value)
+
+    def change(self, value, d):
+        if self.choices:
+            vals = [str(v) for v, _ in self.choices]
+            i = vals.index(str(value)) if str(value) in vals else 0
+            return self.choices[(i + d) % len(self.choices)][0]
+        try:
+            v = int(value)
+        except ValueError:
+            v = self.lo
+        return max(self.lo, min(self.hi, v + d * self.step))
+
+
+ONOFF = [(0, "off"), (1, "on")]
+SETTINGS = [
+    Setting("theme", "theme", choices=[(t, t) for t in THEMES]),
+    Setting("update_delay", "speed", lo=4, hi=40, step=2, look=True, note="x10 ms, lower is faster"),
+    Setting("color", "color", choices=list(enumerate(COLORS)), look=True),
+    Setting("classic", "characters", choices=list(enumerate(CHARSETS)), look=True),
+    Setting("bold", "bold", choices=[(0, "off"), (1, "some"), (2, "all")], look=True),
+    Setting("rainbow", "rainbow", choices=ONOFF, look=True),
+    Setting("lambda", "lambda", choices=ONOFF, look=True),
+    Setting("adaptive", "adaptive", choices=ONOFF, note="slow down under load"),
+    Setting("max_rows", "band rows", lo=0, hi=60, step=2, note="restart to apply; 0 = full screen"),
+    Setting("command_key", "command key", note="change it in --setup"),
+]
+
+
+class Config:
+    """glitchfall.toml as lines, so comments and unknown keys survive edits"""
+
+    LINE = re.compile(r'^\s*([A-Za-z_]+)\s*=\s*(.*?)\s*$')
+
+    def __init__(self, path=CONFIG):
+        self.path = path
+        self.load()
+
+    def load(self):
+        try:
+            with open(self.path) as f:
+                self.lines = f.read().splitlines()
+        except OSError:
+            self.lines = ["[general]"]
+
+    def get(self, key, default=""):
+        for line in self.lines:
+            m = self.LINE.match(line)
+            if m and m.group(1) == key:
+                return m.group(2).strip('"')
+        return default
+
+    def set(self, key, value):
+        text = f'{key} = "{value}"' if key in ("theme", "command_key") else f"{key} = {value}"
+        for i, line in enumerate(self.lines):
+            m = self.LINE.match(line)
+            if m and m.group(1) == key:
+                self.lines[i] = text
+                return
+        self.lines.append(text)
+
+    def text(self):
+        return "\n".join(self.lines) + "\n"
+
+    def save(self):
+        write_file(self.path, self.text())
+
+
+def write_file(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def read_file(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+class Profiles:
+    def __init__(self):
+        self.current = None  # Name of the profile last loaded or saved
+
+    def names(self):
+        try:
+            return sorted(f[:-5] for f in os.listdir(PROFILES) if f.endswith(".toml"))
+        except OSError:
+            return []
+
+    def path(self, name):
+        return os.path.join(PROFILES, name + ".toml")
+
+    def matching(self, cfg):
+        """The profile identical to the current config, if any"""
+        text = cfg.text()
+        for name in self.names():
+            if read_file(self.path(name)) == text:
+                return name
+        return None
+
+    def save(self, cfg, name=None):
+        os.makedirs(PROFILES, exist_ok=True)
+        if not name:
+            base = cfg.get("theme", "custom") or "custom"
+            n = 1
+            while os.path.exists(self.path(f"{base}-{n}")):
+                n += 1
+            name = f"{base}-{n}"
+        write_file(self.path(name), cfg.text())
+        self.current = name
+        return name
+
+    def swipe(self, cfg, d):
+        """Load the previous/next profile into the config; returns its name or None"""
+        if not self.matching(cfg):
+            self.save(cfg, "autosave")  # Never lose the settings we swipe away from
+        names = self.names()
+        if not names:
+            return None
+        cur = self.matching(cfg)
+        i = names.index(cur) if cur in names else -1
+        name = names[(i + d) % len(names)]
+        text = read_file(self.path(name))
+        if text is None:
+            return None
+        # Keep this machine's command key: a profile shouldn't move it
+        key = cfg.get("command_key")
+        cfg.lines = text.splitlines()
+        if key:
+            cfg.set("command_key", key)
+        cfg.save()
+        self.current = name
+        return name
+
+
+class Glyphs:
+    """The rain's character set, same per-cell mixing as glitchfall's put_glyph()"""
+
+    def __init__(self):
+        self.chars = KANA
+
+    def set_classic(self, classic):
+        self.chars = (LATIN, KANA, HEX)[classic if classic in (0, 1, 2) else 0]
+
+    def at(self, x, y, tick, period=4):
+        h = (x * 73856093 ^ y * 19349663) & 0xFFFFFFFF
+        h ^= ((tick + h % period) // period) * 83492791
+        h &= 0xFFFFFFFF
+        h ^= h >> 13
+        h = (h * 0x5BD1E995) & 0xFFFFFFFF
+        h ^= h >> 15
+        return self.chars[h % len(self.chars)]
+
+
+class Canvas:
+    def __init__(self, rows, cols):
+        self.rows, self.cols = rows, cols
+        self.cells = [[(" ", "t")] * cols for _ in range(rows)]
+
+    def put(self, y, x, ch, color="t"):
+        if 0 <= y < self.rows and 0 <= x < self.cols:
+            self.cells[y][x] = (ch, color)
+
+    def text(self, y, x, s, color="t"):
+        for i, ch in enumerate(s):
+            self.put(y, x + i, NBSP if ch == " " else ch, color)
+
+    def lines(self):
+        out = []
+        for row in self.cells:
+            parts, cur = [], None
+            for ch, color in row:
+                if color != cur and ch != " ":
+                    parts.append("^" + color)
+                    cur = color
+                parts.append("^^" if ch == "^" else ch)
+            out.append("".join(parts).rstrip(" "))
+        return out
+
+
+class Props:
+    def __init__(self):
+        self.cfg = Config()
+        self.profiles = Profiles()
+        self.profiles.current = self.profiles.matching(self.cfg)
+        self.glyphs = Glyphs()
+        self.sel = 0
+        self.top = 0  # First visible setting when the list scrolls
+        self.tick = 0
+        self.flash = ("", 0.0)
+        self.reload = False
+
+    def value(self, s):
+        return self.cfg.get(s.key, "")
+
+    def effective_classic(self):
+        theme = self.cfg.get("theme", "matrix")
+        if theme in PRESETS:
+            return PRESETS[theme][2]
+        try:
+            return int(self.cfg.get("classic", "0"))
+        except ValueError:
+            return 0
+
+    def say(self, text):
+        self.flash = (text, time.time() + 2.5)
+
+    def changed(self):
+        self.cfg.save()
+        self.profiles.current = self.profiles.matching(self.cfg)
+        self.reload = True
+
+    def change(self, d):
+        s = SETTINGS[self.sel]
+        if s.key == "command_key":
+            self.say("the command key is set in glitchfall --setup")
+            return
+        if not self.profiles.matching(self.cfg):
+            self.profiles.save(self.cfg, "autosave")  # So [ ] can get back to what we started from
+        theme = self.cfg.get("theme", "matrix")
+        if s.look and theme != "custom":
+            # A preset ignores saved look values: switch to custom, starting from the preset's look
+            for k, v in zip(LOOK, PRESETS.get(theme, PRESETS["matrix"])):
+                self.cfg.set(k, v)
+            self.cfg.set("theme", "custom")
+            self.say(f"theme is now custom (started from {theme})")
+        self.cfg.set(s.key, s.change(self.value(s), d))
+        if s.key == "max_rows":
+            self.say("band rows apply on the next start")
+        self.changed()
+
+    def key(self, k):
+        if k in ("j", "J"):
+            self.sel = (self.sel + 1) % len(SETTINGS)
+        elif k in ("k", "K"):
+            self.sel = (self.sel - 1) % len(SETTINGS)
+        elif k in ("l", "L", "space"):
+            self.change(1)
+        elif k in ("h", "H"):
+            self.change(-1)
+        elif k in ("[", "]"):
+            name = self.profiles.swipe(self.cfg, 1 if k == "]" else -1)
+            if name:
+                self.reload = True
+                self.say(f"profile {name}")
+            else:
+                self.say("no profiles yet: press s to save one")
+        elif k == "s":
+            self.say(f"saved profile {self.profiles.save(self.cfg)}")
+
+    def draw(self, rows, cols):
+        self.tick += 1
+        c = Canvas(rows, cols)
+        self.glyphs.set_classic(self.effective_classic())
+        names = self.profiles.names()
+        cur = self.profiles.current
+        prof = f"{cur} ({names.index(cur) + 1}/{len(names)})" if cur in names else \
+            (f"unsaved ({len(names)} saved)" if names else "none saved")
+        c.text(0, 0, f" PROPS  profile: {prof} ", "T")
+
+        # Panel: a glyph border around an opaque list, sized to the screen
+        w = min(cols - 2, 64)
+        x0 = (cols - w) // 2
+        y0, y1 = 1, rows - 1
+        visible = max(1, y1 - y0 - 1)
+        if self.sel < self.top:
+            self.top = self.sel
+        elif self.sel >= self.top + visible:
+            self.top = self.sel - visible + 1
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x0 + w):
+                edge = y in (y0, y1) or x in (x0, x0 + w - 1)
+                if edge:
+                    c.put(y, x, self.glyphs.at(x, y, self.tick, 8), "t")
+                else:
+                    c.put(y, x, NBSP)
+
+        theme = self.cfg.get("theme", "matrix")
+        for i in range(visible):
+            n = self.top + i
+            if n >= len(SETTINGS):
+                break
+            s = SETTINGS[n]
+            y = y0 + 1 + i
+            on = n == self.sel
+            value = s.show(self.value(s)) or "-"
+            dim = s.look and theme != "custom"  # Shown, but the preset decides
+            if s.look and theme in PRESETS:
+                value = s.show(PRESETS[theme][LOOK.index(s.key)])
+            arrows = f"◂ {value} ▸" if on and s.key != "command_key" else f"  {value}  "
+            line = f"{'›' if on else ' '} {s.label:<12}{arrows}"
+            c.text(y, x0 + 2, line[:w - 4], "W" if on else ("t" if dim else "T"))
+            if on and s.note and len(line) + len(s.note) + 6 < w:
+                c.text(y, x0 + 3 + len(line), s.note, "c")
+
+        hint = "j/k move  h/l change  [ ] profile  s save"
+        text, until = self.flash
+        bottom = text if time.time() < until else hint
+        bottom = f" {bottom} "[:w - 4]
+        c.text(y1, x0 + (w - len(bottom)) // 2, bottom, "Y" if time.time() < until else "t")
+        if self.top > 0:
+            c.text(y0, x0 + w - 4, "▲", "W")
+        if self.top + visible < len(SETTINGS):
+            c.text(y1 - 1, x0 + w - 3, "▼", "W")
+
+        out = ["title props"] + ["row " + line for line in c.lines()]
+        if self.reload:
+            out.append("reload")
+            self.reload = False
+        out.append("end")
+        return "\n".join(out) + "\n"
+
+
+def main():
+    rows = int(os.environ.get("GLITCHFALL_ROWS", "24"))
+    cols = int(os.environ.get("GLITCHFALL_COLS", "80"))
+    props = Props()
+    pending = b""
+    last = 0.0
+
+    while True:
+        # os.read, not sys.stdin: Python's buffering hides lines from select()
+        ready, _, _ = select.select([0], [], [], max(0.0, FRAME - (time.time() - last)))
+        redraw = False
+        if ready:
+            chunk = os.read(0, 4096)
+            if not chunk:
+                return
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                words = line.decode(errors="replace").split()
+                if not words:
+                    continue
+                if words[0] == "quit":
+                    return
+                if words[0] == "size" and len(words) == 3:
+                    rows, cols = int(words[1]), int(words[2])
+                elif words[0] == "key" and len(words) == 2:
+                    props.key(words[1])
+                    redraw = True  # Answer a key at once, not at the next tick
+        if not redraw and time.time() - last < FRAME:
+            continue
+        last = time.time()
+        if rows >= 5 and cols >= 30:
+            sys.stdout.write(props.draw(rows, cols))
+        else:
+            sys.stdout.write("title props\nrow ^T terminal too small\nend\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass

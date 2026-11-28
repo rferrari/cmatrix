@@ -125,6 +125,9 @@ def main():
             line = sys.stdin.readline()
             if not line or line.startswith("quit"):
                 return
+            if line.startswith("key r"):
+                # Rain toggle reserved for consistency (no-op in bars mode)
+                pass
 
         idle1, total1 = cpu_times()
         cpu = 100 * (1 - (idle1 - idle0) / max(1, total1 - total0))
@@ -145,7 +148,7 @@ def main():
         load = os.getloadavg()
 
         print("title sysmon")
-        print(f"text [SYSMON]  cpu mem swap disk gpu vram temp  [q=quit]")
+        print(f"text [SYSMON]  cpu mem swap disk gpu vram temp  [q=quit r=rain]")
         print(f"bar CPU {cpu:.1f} 100 %")
         print(f"bar MEM {mem_used:.1f} {m['MemTotal']:.1f} GiB")
         print(f"bar SWAP {swap_used:.1f} {max(m['SwapTotal'], 0.01):.1f} GiB")

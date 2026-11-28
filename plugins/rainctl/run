@@ -391,6 +391,11 @@ class Traffic:
         self.tick = 0
         self.owed = [0.0, 0.0]
         self.ids = 0
+        self.rain = True  # r toggles rain behind the highway
+
+    def key(self, k):
+        if k == "r":
+            self.rain = not self.rain
 
     @staticmethod
     def rate_to_cars(rate):
@@ -423,6 +428,10 @@ class Traffic:
     def draw(self, c):
         base = self.rows - 1
         lane_y = (base - 3, base - 1)
+        if not self.rain:
+            for y in range(1, base - 4):
+                for x in range(self.cols):
+                    c.put(y, x, NBSP)
         # Road edges scroll with their lane's direction; the faster the lane, the faster they flow
         flow = [1 + int(min(3, math.log10(r + 1) / 2)) for r in (self.data.tx, self.data.rx)]
         shift_out, shift_in = self.tick * flow[0], self.tick * flow[1]
@@ -449,7 +458,7 @@ class Traffic:
             c.text(base - 5, self.cols - len(label) - 1, label, "c")
 
     def status(self):
-        return f"[TRAFFIC]  rx: {human(self.data.rx)}  tx: {human(self.data.tx)}  [space=freeze]"
+        return f"[TRAFFIC]  rx: {human(self.data.rx)}  tx: {human(self.data.tx)}  [space=freeze r=rain]"
 
 
 class Memory:
@@ -463,6 +472,7 @@ class Memory:
         self.drops = []  # dicts: x, y (float), up (bool), speed, len
         self.owed = [0.0, 0.0]
         self.shown = None  # Filled rows (float), eased toward the target
+        self.rain = True  # r toggles rain behind the memory box
         # Box geometry: walls at bx0 and bx1, floor at the bottom row, open top
         labels = 22 if cols >= 60 else 0
         inner = max(6, min(48, cols - labels - 4))
@@ -471,6 +481,10 @@ class Memory:
         self.floor = rows - 1
         self.top = 3 if rows >= 10 else 2  # Rows above it are the sky the drops fall through
         self.lx = self.bx1 + 3  # Labels column
+
+    def key(self, k):
+        if k == "r":
+            self.rain = not self.rain
 
     @property
     def height(self):
@@ -520,6 +534,10 @@ class Memory:
         return self.floor - max(1, math.ceil(self.shown or 0))
 
     def draw(self, c):
+        if not self.rain:
+            for y in range(1, self.top):
+                for x in range(self.cols):
+                    c.put(y, x, NBSP)
         used, cache = self.fill()
         h = self.height
         used_rows = used * h
@@ -581,7 +599,7 @@ class Memory:
                     c.text(y0 + i, self.lx, s, col)
 
     def status(self):
-        return f"[MEMORY]  used: {self.data.mem_used / self.data.mem_total * 100:3.0f}%  [space=freeze box]"
+        return f"[MEMORY]  used: {self.data.mem_used / self.data.mem_total * 100:3.0f}%  [space=freeze box r=rain]"
 
     def freeze(self):
         """Freeze the memory visualization (box, drops) but let rain continue."""

@@ -114,6 +114,7 @@ static const cmatrix_theme_t themes[] = {
 #ifndef _WIN32
 #include <dirent.h>
 #include <sys/wait.h>
+#include <math.h>
 #endif
 
 #ifdef __CYGWIN__
@@ -1224,6 +1225,40 @@ static char keypad_buf[32];
 static int keypad_len = 0;
 static time_t keypad_until = 0;
 
+/* Forward declaration */
+static void flash_msg(const char *text);
+
+/* Rain animation state triggered by keywords on Enter */
+static int rain_anim_type = 0;      /* 0=none, 1=wave, 2=enter, 3=random */
+static time_t rain_anim_until = 0;
+static int rain_anim_intensity = 0;
+
+/* Keyword detection and rain animation trigger */
+static void rain_anim_trigger(const char *buf) {
+    char word[32] = {0};
+    int i = 0;
+    for (i = 0; buf[i] && buf[i] != ' ' && buf[i] != '\t' && i < 31; i++)
+        word[i] = tolower(buf[i]);
+    word[i] = '\0';
+
+    if (strcmp(word, "wave") == 0) {
+        rain_anim_type = 1;
+        rain_anim_intensity = 8;
+        flash_msg("WAVE");
+    } else if (strcmp(word, "enter") == 0) {
+        rain_anim_type = 2;
+        rain_anim_intensity = 10;
+        flash_msg("ENTER");
+    } else if (i > 0) {
+        rain_anim_type = 3;
+        rain_anim_intensity = 4 + (rand() % 4);
+        flash_msg("PLAY");
+    } else {
+        return;
+    }
+    rain_anim_until = time(NULL) + 3;
+}
+
 static void flash_msg(const char *text) {
     snprintf(flash_text, sizeof(flash_text), " %s ", text);
     flash_until = time(NULL) + 4;
@@ -1881,38 +1916,34 @@ static void command_draw(void) {
         help_shown = 1;
     }
 
-    /* Keypad overlay: show typed keys in QWERTY layout */
+    /* Keypad overlay: show typed keys spread across screen in QWERTY positions */
     if (keypad_len > 0 && now < keypad_until) {
-        static const char *rows_qwerty[] = {
-            "q w e r t y u i o p",
-            " a s d f g h j k l ",
-            "  z x c v b n m  "
+        static const struct { char key; int row_pct; int col_pct; } key_pos[] = {
+            /* Row 1: number row (skip numbers, start from q) */
+            {'q', 15, 5},  {'w', 15, 13}, {'e', 15, 21}, {'r', 15, 29}, {'t', 15, 37},
+            {'y', 15, 45}, {'u', 15, 53}, {'i', 15, 61}, {'o', 15, 69}, {'p', 15, 77},
+            /* Row 2: home row */
+            {'a', 35, 8},  {'s', 35, 16}, {'d', 35, 24}, {'f', 35, 32}, {'g', 35, 40},
+            {'h', 35, 48}, {'j', 35, 56}, {'k', 35, 64}, {'l', 35, 72}, {';', 35, 80},
+            /* Row 3: bottom row */
+            {'z', 55, 10}, {'x', 55, 18}, {'c', 55, 26}, {'v', 55, 34}, {'b', 55, 42},
+            {'n', 55, 50}, {'m', 55, 58}, {',', 55, 66}, {'.', 55, 74}, {'/', 55, 82},
         };
-        int rw = 0;
-        for (int r = 0; r < 3; r++) {
-            int row_len = (int)strlen(rows_qwerty[r]);
-            int start_col = (COLS - row_len) / 2;
-            int start_row = LINES / 2 - 2 + r;
-            if (start_row < 0 || start_row >= LINES) continue;
-            move(start_row, start_col);
-            for (int i = 0; i < row_len; i++) {
-                char c = rows_qwerty[r][i];
-                if (c == ' ') {
-                    addch(' ');
-                    continue;
+        for (size_t i = 0; i < sizeof(key_pos)/sizeof(key_pos[0]); i++) {
+            int r = (LINES * key_pos[i].row_pct) / 100;
+            int c = (COLS * key_pos[i].col_pct) / 100;
+            if (r < 1 || r >= LINES - 1 || c < 1 || c >= COLS - 1) continue;
+            int typed = 0;
+            for (int k = 0; k < keypad_len; k++) {
+                if (tolower(keypad_buf[k]) == tolower(key_pos[i].key)) {
+                    typed = 1;
+                    break;
                 }
-                int typed = 0;
-                for (int k = 0; k < keypad_len; k++) {
-                    if (tolower(keypad_buf[k]) == tolower(c)) {
-                        typed = 1;
-                        break;
-                    }
-                }
-                if (typed) attron(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
-                addch(c);
-                if (typed) attroff(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
             }
-            rw++;
+            move(r, c);
+            if (typed) attron(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
+            addch(key_pos[i].key);
+            if (typed) attroff(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
         }
     }
 }
@@ -2242,14 +2273,10 @@ if (console) {
             } else if (pl.idx >= 0 && keypress != 'q' && keypress != '\r' && keypress != '\n') {
                 plugin_send_key(keypress); /* The plugin owns the keys, except quit */
             } else if (keypress == '\r' || keypress == '\n') {
-                /* Enter: trigger rain play effect */
+                /* Enter: trigger rain animation based on typed keyword */
+                rain_anim_trigger(keypad_buf);
                 keypad_len = 0;
                 keypad_until = time(NULL) + 3;
-                /* Burst: temporarily speed up rain and shift colors */
-                flash_msg("RAIN PLAY!");
-                update = 3; /* 30ms per frame for 3 seconds */
-                asynch = 1;
-                rainbow = 1;
             } else if (keypress >= 32 && keypress < 127 && keypress != 'q' && cmd_pending == 0) {
                 /* Printable character: add to keypad buffer */
                 if (keypad_len < (int)sizeof(keypad_buf) - 1) {
@@ -2343,6 +2370,42 @@ if (console) {
         if (pl.idx >= 0 && pl.ncanvas == 0) {
             plugin_draw();
             goto frame_done;
+        }
+
+        /* Apply rain animations triggered by keywords */
+        if (rain_anim_type && time(NULL) < rain_anim_until) {
+            for (j = 0; j <= COLS - 1; j += 2) {
+                if (rain_anim_type == 1) { /* WAVE: sine wave vertical offset */
+                    int wave_offset = (int)(sin((count + j) * 0.3) * rain_anim_intensity);
+                    int target = z + wave_offset;
+                    if (target > LINES - 2) target = LINES - 2;
+                    if (target < y) target = y;
+                    for (i = target; i >= y; i--) {
+                        if (i + 1 <= LINES) matrix[i + 1][j].val = matrix[i][j].val;
+                    }
+                    matrix[y][j].val = rand_char();
+                } else if (rain_anim_type == 2) { /* ENTER: burst down */
+                    if (rand() % 10 < rain_anim_intensity) {
+                        matrix[0][j].val = rand_char();
+                        spaces[j] = 0;
+                    }
+                } else if (rain_anim_type == 3) { /* RANDOM: varied effects */
+                    int r = rand() % 4;
+                    if (r == 0 && rand() % 5 < rain_anim_intensity) { /* random burst */
+                        matrix[0][j].val = rand_char();
+                    } else if (r == 1) { /* horizontal shift */
+                        if (j > 0 && matrix[0][j-2].val != ' ' && matrix[0][j-2].val != -1) {
+                            matrix[0][j].val = matrix[0][j-2].val;
+                        }
+                    } else if (r == 2) { /* clear random */
+                        if (rand() % 20 < rain_anim_intensity) {
+                            matrix[rand() % LINES][j].val = ' ';
+                        }
+                    }
+                }
+            }
+        } else if (rain_anim_type) {
+            rain_anim_type = 0; /* animation expired */
         }
 
         for (j = 0; j <= COLS - 1; j += 2) {

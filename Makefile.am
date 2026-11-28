@@ -1,5 +1,6 @@
 bin_PROGRAMS = glitchfall
 glitchfall_SOURCES = glitchfall.c
+glitchfall_LDADD = -lm
 
 man_MANS = glitchfall.1
 

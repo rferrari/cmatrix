@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """glitchfall rainctl: scenes drawn in rain glyphs over the rain, from live system data.
 
-  gpu      2.5D skyline, one building per GPU engine, lit windows = its load (r: rain)
-  traffic  network traffic: outbound cars drive right, inbound drive left
-  memory   a box that fills as RAM is used; allocations fall in, frees rise out
-  gauges   sysmon's bars (CPU, memory, swap, disk, GPU, temperatures) over the rain
+  [GPU]      2.5D skyline, one building per GPU engine, lit windows = load (r=rain)
+  [TRAFFIC]  network traffic: outbound rx right, inbound tx left
+  [MEMORY]   box fills with RAM used; allocations fall in, frees rise out (space=freeze box)
+  [GAUGES]   sysmon bars: cpu mem swap disk gpu temp over rain (r=rain)
+  [ALL]      all scenes stacked, each with own status line
 
 Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
 
-Keys: 1-4 or n/tab pick a scene, space freezes it.
+Keys: 1-4/n/tab switch scene, space freezes (MEMORY freezes box only).
 
 Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
 A space lets glitchfall's rain show through, U+00A0 is an opaque blank, and
@@ -378,7 +379,7 @@ class GPU:
                 c.glyph(front_top - k - 1, ax, self.tick, "R" if self.tick % 6 < 3 else "r", period=1)
 
     def status(self):
-        return f"GPU  gpu {self.data.gpu * 100:3.0f}%  {len(self.data.gpu_cores)} engines  r rain"
+        return f"[GPU]  load: {self.data.gpu * 100:3.0f}%  cores: {len(self.data.gpu_cores)}  [r=rain]"
 
 
 class Traffic:
@@ -448,7 +449,7 @@ class Traffic:
             c.text(base - 5, self.cols - len(label) - 1, label, "c")
 
     def status(self):
-        return f"TRAFFIC  ↓ {human(self.data.rx)}  ↑ {human(self.data.tx)}"
+        return f"[TRAFFIC]  rx: {human(self.data.rx)}  tx: {human(self.data.tx)}  [space=freeze]"
 
 
 class Memory:
@@ -580,7 +581,7 @@ class Memory:
                     c.text(y0 + i, self.lx, s, col)
 
     def status(self):
-        return f"MEMORY  used {self.data.mem_used / self.data.mem_total * 100:3.0f}%"
+        return f"[MEMORY]  used: {self.data.mem_used / self.data.mem_total * 100:3.0f}%  [space=freeze box]"
 
     def freeze(self):
         """Freeze the memory visualization (box, drops) but let rain continue."""
@@ -834,7 +835,7 @@ class Gauges:
             c.text(bottom + 2, left + (colw - len(value)) // 2, value, "G")  # values always green
 
     def status(self):
-        return "GAUGES  r rain"
+        return "[GAUGES]  cpu  mem  swap  disk  gpu  temp  [r=rain]"
 
 
 class Band:
@@ -892,7 +893,7 @@ class All:
             band.text(0, 1, f" {part.status()} ", "T")  # each band's own title on its first row
 
     def status(self):
-        return f"ALL  {len(self.parts)} scenes"
+        return f"[ALL]  {len(self.parts)} scenes  [1-4/n=switch space=freeze]"
 
 
 SCENES = [GPU, Traffic, Memory, Gauges]
@@ -957,7 +958,7 @@ def main():
         canvas = Canvas(rows, cols)
         if rows >= 6 and cols >= 20:
             scene.draw(canvas)
-        hint = (f"memory: space freezes box" if isinstance(scene, Memory) else f"gpu/traffic/memory/gauges  space freeze") + ("  [frozen]" if (isinstance(scene, Memory) and getattr(scene, '_frozen', False)) or frozen else "")
+        hint = ("[space=freeze box]" if isinstance(scene, Memory) else "[1-4/n=switch space=freeze]") + ("  [frozen]" if (isinstance(scene, Memory) and getattr(scene, '_frozen', False)) or frozen else "")
         status = scene.status()
         canvas.text(0, 0, f" {status} ", "T")
         if len(status) + len(hint) + 4 < cols:

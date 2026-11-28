@@ -1880,6 +1880,41 @@ static void command_draw(void) {
         box_n = n;
         help_shown = 1;
     }
+
+    /* Keypad overlay: show typed keys in QWERTY layout */
+    if (keypad_len > 0 && now < keypad_until) {
+        static const char *rows_qwerty[] = {
+            "q w e r t y u i o p",
+            " a s d f g h j k l ",
+            "  z x c v b n m  "
+        };
+        int rw = 0;
+        for (int r = 0; r < 3; r++) {
+            int row_len = (int)strlen(rows_qwerty[r]);
+            int start_col = (COLS - row_len) / 2;
+            int start_row = LINES / 2 - 2 + r;
+            if (start_row < 0 || start_row >= LINES) continue;
+            move(start_row, start_col);
+            for (int i = 0; i < row_len; i++) {
+                char c = rows_qwerty[r][i];
+                if (c == ' ') {
+                    addch(' ');
+                    continue;
+                }
+                int typed = 0;
+                for (int k = 0; k < keypad_len; k++) {
+                    if (tolower(keypad_buf[k]) == tolower(c)) {
+                        typed = 1;
+                        break;
+                    }
+                }
+                if (typed) attron(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
+                addch(c);
+                if (typed) attroff(A_REVERSE | COLOR_PAIR(mcolor) | A_BOLD);
+            }
+            rw++;
+        }
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -2206,6 +2241,22 @@ if (console) {
                 cmd_since = time(NULL);
             } else if (pl.idx >= 0 && keypress != 'q' && keypress != '\r' && keypress != '\n') {
                 plugin_send_key(keypress); /* The plugin owns the keys, except quit */
+            } else if (keypress == '\r' || keypress == '\n') {
+                /* Enter: trigger rain play effect */
+                keypad_len = 0;
+                keypad_until = time(NULL) + 3;
+                /* Burst: temporarily speed up rain and shift colors */
+                flash_msg("RAIN PLAY!");
+                update = 3; /* 30ms per frame for 3 seconds */
+                asynch = 1;
+                rainbow = 1;
+            } else if (keypress >= 32 && keypress < 127 && keypress != 'q' && cmd_pending == 0) {
+                /* Printable character: add to keypad buffer */
+                if (keypad_len < (int)sizeof(keypad_buf) - 1) {
+                    keypad_buf[keypad_len++] = keypress;
+                    keypad_buf[keypad_len] = '\0';
+                    keypad_until = time(NULL) + 10; /* Show for 10 seconds */
+                }
             } else {
                 switch (keypress) {
 #ifdef _WIN32

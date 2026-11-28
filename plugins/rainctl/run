@@ -749,6 +749,7 @@ class Gauges:
         self.tick = 0
         self.shown = {}  # label -> fraction drawn
         self.bars = []   # (label, fraction, value text)
+        self.gpu_prev = None
         self.last = 0.0
         self.rain = True  # r hides/shows the rain behind the gauges, like the city
 

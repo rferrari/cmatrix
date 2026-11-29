@@ -2260,15 +2260,10 @@ if (console) {
         }
 
         if (clear_screen) {
+            /* New streams from the top, as after a resize (blanking the cells and zeroing the stream
+             * lengths stopped the rain for good: CodeRabbit) */
+            var_init();
             clear();
-            for (j = 0; j < COLS; j++) {
-                for (i = 0; i < LINES; i++) {
-                    matrix[i][j].val = ' ';
-                    matrix[i][j].is_head = 0;
-                }
-                spaces[j] = 0;
-                length[j] = 0;
-            }
             clear_screen = 0;
         }
 

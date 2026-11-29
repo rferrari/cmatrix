@@ -387,11 +387,11 @@ def nvidia_loads():
         return []
     loads = []
     for line in out.splitlines():
-        try:
-            vals = [int(v) / 100 for v in line.split(",")]
-        except ValueError:
-            continue
-        loads += list(zip(("NV", "NVMEM", "NVENC", "NVDEC"), vals))
+        for label, field in zip(("NV", "NVMEM", "NVENC", "NVDEC"), line.split(",")):
+            try:
+                loads.append((label, int(field) / 100))
+            except ValueError:
+                pass  # "[N/A]": this card doesn't report it; keep the other fields
     return loads
 
 
@@ -411,15 +411,13 @@ class GPU(CPU):
         now = time.monotonic()
         if now - self.last < 1.0 and self.engines:
             return
-        ns = drm_engine_ns()
-        engines = []
-        if self.prev:
-            dt = max(1e-3, now - self.prev[1])
-            for (driver, engine), v in sorted(ns.items()):
-                busy = (v - self.prev[0].get((driver, engine), v)) / (dt * 1e9)
-                engines.append((ENGINE_SHORT.get(engine, engine[:5].upper()), min(1.0, max(0.0, busy))))
-        else:
-            engines = [(ENGINE_SHORT.get(e, e[:5].upper()), 0.0) for _, e in sorted(ns)]
+        ns = drm_client_ns()
+        busy = {}  # (driver, engine) -> busy ns in this interval, summed over the clients seen both times
+        for (driver, client, engine), v in ns.items():
+            before = self.prev[0].get((driver, client, engine), v) if self.prev else v
+            busy[(driver, engine)] = busy.get((driver, engine), 0) + max(0, v - before)
+        dt = max(1e-3, now - self.prev[1]) if self.prev else 1.0
+        engines = [(ENGINE_SHORT.get(e, e[:5].upper()), min(1.0, b / (dt * 1e9))) for (_, e), b in sorted(busy.items())]
         self.prev = (ns, now)
         if nvidia_awake():
             nv = nvidia_loads()
@@ -685,6 +683,34 @@ class Memory:
 
 
 ENGINE = re.compile(r"drm-engine-(\S+):\s*(\d+)\s*ns")
+
+
+def drm_client_ns():
+    """Busy ns per (driver, client, engine). Deltas must be taken per client: a client that exits takes its
+    counter with it, and subtracting summed totals would hide the others' work (CodeRabbit)."""
+    out, seen = {}, set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            fds = os.listdir(f"/proc/{pid}/fdinfo")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                with open(f"/proc/{pid}/fdinfo/{fd}") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if "drm-engine-" not in text:
+                continue
+            client = re.search(r"drm-client-id:\s*(\d+)", text)
+            driver = re.search(r"drm-driver:\s*(\S+)", text)
+            key = (driver.group(1) if driver else "?", client.group(1) if client else f"{pid}/{fd}")
+            if key in seen:
+                continue
+            seen.add(key)
+            for engine, ns in ENGINE.findall(text):
+                out[(key[0], key[1], engine)] = int(ns)
+    return out
 
 
 def drm_engine_ns():
@@ -1205,7 +1231,9 @@ def main():
                 elif words[0] == "scene" and len(words) == 2:
                     names = [s.name for s in SCENES]
                     if words[1] in names:
-                        index, scene = names.index(words[1]), None
+                        # Build it now, so a key in the same read (space) reaches the new scene, and start unfrozen
+                        index, frozen = names.index(words[1]), False
+                        scene = SCENES[index](rows, cols, data)
                 elif words[0] == "key" and len(words) == 2:
                     k = words[1]
                     if k == "space":

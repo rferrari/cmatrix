@@ -1,6 +1,6 @@
 # glitchfall
 
-Digital rain for your terminal, in a 10-row band under your prompt. It's calm and cheap on CPU, it reacts to system load,
+Digital rain for your terminal, in a 10-row band. It's calm and cheap on CPU, it reacts to system load,
 and it draws live scenes from your machine in the rain's own glyphs.
 
 ![The rain in its 10-row band](docs/img/band-rain.png)
@@ -93,8 +93,9 @@ memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive
 
 `~/.config/glitchfall/glitchfall.toml`, under `[general]`. The command line overrides it.
 
-- `max_rows`: the height of the band (default 10). When the terminal is taller, glitchfall draws in a band of that many
-  rows under your prompt, like `fzf --height`, and your scrollback stays above it. 0 means always full screen; `-R` sets
+- `max_rows`: the height of the band (default 10). When the terminal is taller, glitchfall clears the screen and draws
+  a band of that many rows at the top, like `fzf --height`. Your prompt and scrollback move up, out of the way, and
+  quitting clears the band. 0 means always full screen; `-R` sets
   it for one run.
 - `command_key`, for example `"ctrl+g"`.
 - `theme`, plus speed, density and colour for `custom`.

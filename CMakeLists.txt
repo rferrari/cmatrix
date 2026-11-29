@@ -66,6 +66,10 @@ endif()
 
 add_executable(glitchfall src/glitchfall.c)
 
+# make start: the inline band (max_rows from the config); make full: the whole terminal. Same as Makefile.am.
+add_custom_target(start COMMAND $<TARGET_FILE:glitchfall> DEPENDS glitchfall USES_TERMINAL)
+add_custom_target(full COMMAND $<TARGET_FILE:glitchfall> -R 0 DEPENDS glitchfall USES_TERMINAL)
+
 target_link_libraries(glitchfall ${CURSES_LIBRARIES})
 
 install(TARGETS glitchfall DESTINATION ${CMAKE_INSTALL_BINDIR})

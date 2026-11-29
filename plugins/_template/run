@@ -3,7 +3,7 @@
 #
 # 1. Copy this folder:  cp -r plugins/_template ~/.config/glitchfall/plugins/myplugin
 # 2. Edit plugin.toml (name, key, description).
-# 3. Print protocol lines to stdout, ending each frame with "end" (see PLUGINS.md).
+# 3. Print protocol lines to stdout, ending each frame with "end" (see docs/PLUGINS.md).
 #
 # Folders starting with "_" are skipped, so this template never shows up itself.
 # stderr goes to ~/.config/glitchfall/plugin-<name>.log.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """glitchfall system monitor plugin: CPU, memory, swap, disk, GPU and temperature bars.
 
-Prints glitchfall plugin protocol lines once a second (see PLUGINS.md).
+Prints glitchfall plugin protocol lines once a second (see docs/PLUGINS.md).
 GPU usage comes from the kernel's per-client DRM stats in /proc/*/fdinfo
 (Intel, AMD and other DRM drivers; only processes you own are visible),
 or from nvidia-smi when it is installed.

@@ -69,14 +69,14 @@ Keys the plugin never gets: Esc (closes it), `q`/Enter (quit glitchfall), the co
   - U+00A0 = opaque blank (solid walls, empty boxes)
   - `^r ^g ^y ^b ^m ^c ^w ^o` colours (`o` orange, yellow on 8-colour terminals), uppercase = bold, `^t` = theme colour, `^^` = literal `^`
   - Send the whole frame each time, at ~5 fps (glitchfall runs at 5-8).
-  - A row is capped at 4096 bytes (`ROW_BYTES` in `glitchfall.c`). Half-width katakana is 3 bytes in UTF-8, so emit a colour code only when the colour changes, as `Canvas.lines()` in rainctl does.
+  - A row is capped at 4096 bytes (`ROW_BYTES` in `src/glitchfall.c`). Half-width katakana is 3 bytes in UTF-8, so emit a colour code only when the colour changes, as `Canvas.lines()` in rainctl does.
 
 ## Drawing with rain glyphs (canvas)
 
 Don't draw with box-drawing or ASCII lines. Draw with the theme's own characters so a scene looks like part of the rain. rainctl has the pieces to copy:
 
 - `Glyphs.set_theme(name)`: `matrix`/`cycle` → half-width katakana U+FF66–U+FF9D, `hacker` → hex, `custom` → `classic` from `~/.config/glitchfall/glitchfall.toml`, others → ASCII 33–123. Call it with `GLITCHFALL_THEME` and again on a `theme` line.
-- `Glyphs.at(x, y, tick, period)`: same hash as `put_glyph()` in `glitchfall.c`. A cell keeps its glyph for `period` frames, offset per cell, so the shape stays still while its letters cycle. Low period = busy/hot (period 1-2 for heads, active things), high = calm (6-10 for walls).
+- `Glyphs.at(x, y, tick, period)`: same hash as `put_glyph()` in `src/glitchfall.c`. A cell keeps its glyph for `period` frames, offset per cell, so the shape stays still while its letters cycle. Low period = busy/hot (period 1-2 for heads, active things), high = calm (6-10 for walls).
 - `Canvas.glyph(y, x, tick, color, period, seed)`: puts one. For something that moves (a car, a drop), key the glyph to the object (`seed`, or `GLYPHS.at(obj_id * 31 + i, ...)`) so the letters ride with it instead of changing as it passes over cells.
 - Rain look: a bright `W` head with a theme-coloured `t` trail.
 - Progressive fill like sysmon: keep a `shown` value and move it one row per frame toward the target; draw the growing edge as `W` glyphs with period 1.
@@ -109,4 +109,4 @@ awk '/^title/{b=""} /^row /{sub(/^row /,""); b=b $0 "\n"} END{printf "%s", b}' /
 - [ ] No stale copy in `~/.config/glitchfall/plugins/` shadows the bundled one
 - [ ] Bundled plugin listed in `README.md` under Plugins
 - [ ] Anything that edits the config: test with `HOME=<scratch dir>` so the real `~/.config/glitchfall` stays untouched
-- [ ] Protocol changes (C side) also go in `PLUGINS.md`, `plugins/_template/run` and `CLAUDE.md`
+- [ ] Protocol changes (C side) also go in `docs/PLUGINS.md`, `plugins/_template/run` and `CLAUDE.md`

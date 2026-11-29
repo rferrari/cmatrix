@@ -1,13 +1,17 @@
 bin_PROGRAMS = glitchfall
-glitchfall_SOURCES = glitchfall.c
+glitchfall_SOURCES = src/glitchfall.c
 glitchfall_LDADD = -lm
 
-man_MANS = glitchfall.1
+man_MANS = docs/glitchfall.1
 
-# Run glitchfall from build directory
-.PHONY: start build
+# Run glitchfall from the tree: start = the inline band (max_rows from the config, 10 by default),
+# full = the whole terminal
+.PHONY: start full build
 start: glitchfall
 	@./glitchfall
+
+full: glitchfall
+	@./glitchfall -R 0
 
 build: glitchfall
 
@@ -19,8 +23,8 @@ endif
 
 EXTRA_DIST =	COPYING INSTALL install-sh \
 		missing mkinstalldirs matrix.fnt \
-		matrix.psf.gz mtx.pcf glitchfall.1 cmatrix.spec \
-		PLUGINS.md plugins/sysmon/run plugins/sysmon/plugin.toml \
+		matrix.psf.gz mtx.pcf docs/glitchfall.1 cmatrix.spec \
+		docs/PLUGINS.md plugins/sysmon/run plugins/sysmon/plugin.toml \
 		plugins/_template/run plugins/_template/plugin.toml
 
 install-data-local:

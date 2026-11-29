@@ -1,6 +1,6 @@
 # AGENTS.md
 
-glitchfall: a cmatrix fork (GPL-3.0) with themes, a TOML config, a command key and plugins. Everything is in `glitchfall.c`.
+glitchfall: a cmatrix fork (GPL-3.0) with themes, a TOML config, a command key and plugins. Everything is in `src/glitchfall.c`.
 
 **Read `CLAUDE.md` before changing anything.** It has the build commands and the architecture, and it lists which other files to update together. Tools that load this file may skip `CLAUDE.md`, so open it yourself.
 
@@ -16,7 +16,7 @@ make start                     # build and run ./glitchfall
 
 Plugins are programs under `plugins/<name>/` (bundled) or `~/.config/glitchfall/plugins/<name>/` (user; **wins over a bundled one with the same name**). glitchfall opens one with `ctrl+g`, then the plugin's key: `p` props, `j` sysmon, `k` rainctl. Plugin keys go on the right hand (`y u i o h l n m , . [ ]` are free); `?`, `/`, `q`, `R` and digits belong to glitchfall.
 
-Full how-to: `.agents/skills/glitchfall-plugin/SKILL.md`. Protocol reference: `PLUGINS.md`. Short version:
+Full how-to: `.agents/skills/glitchfall-plugin/SKILL.md`. Protocol reference: `docs/PLUGINS.md`. Short version:
 
 1. `cp -r plugins/_template plugins/<name>`, then set `name`, `description`, `key` in `plugin.toml`. Pick a free right-hand key.
 2. `run` (executable, any language) prints a frame and then `end`:

@@ -9,7 +9,7 @@ which makes glitchfall re-read it. Profiles are whole config files in
 ~/.config/glitchfall/profiles/. The first swipe saves the current config as
 `autosave` if no profile has it yet, so swiping never loses settings.
 
-Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
+Canvas protocol (see docs/PLUGINS.md): one `row` line per screen row, then `end`.
 """
 
 import os
@@ -30,7 +30,7 @@ HEX = "0123456789ABCDEF"
 
 COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 CHARSETS = ["latin", "katakana", "hex"]
-# Preset looks, copied from themes[] in glitchfall.c (keep in sync):
+# Preset looks, copied from themes[] in src/glitchfall.c (keep in sync):
 # name: (color, bold, classic, rainbow, lambda, update_delay)
 PRESETS = {
     "matrix": (2, 0, 1, 0, 0, 14),

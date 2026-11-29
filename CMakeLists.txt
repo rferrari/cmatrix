@@ -64,12 +64,12 @@ if (HAVE_USE_DEFAULT_COLORS)
     add_definitions(-DHAVE_USE_DEFAULT_COLORS)
 endif()
 
-add_executable(glitchfall glitchfall.c)
+add_executable(glitchfall src/glitchfall.c)
 
 target_link_libraries(glitchfall ${CURSES_LIBRARIES})
 
 install(TARGETS glitchfall DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES glitchfall.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+install(FILES docs/glitchfall.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 
 if     (UNIX)
 	foreach    (CONSOLE_FONTS_DIR ${CONSOLE_FONTS_DIRS})

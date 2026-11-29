@@ -1,9 +1,9 @@
 dnl Process this file with autoconf to produce a configure script.
 
 AC_INIT([glitchfall], [2.0], [https://github.com/rferrari/cmatrix/issues])
-AC_CONFIG_SRCDIR([glitchfall.c])
+AC_CONFIG_SRCDIR([src/glitchfall.c])
 AM_CONFIG_HEADER(config.h)
-AM_INIT_AUTOMAKE
+AM_INIT_AUTOMAKE([subdir-objects])
 
 AC_CANONICAL_HOST
 case $host in

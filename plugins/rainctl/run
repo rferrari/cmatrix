@@ -16,7 +16,7 @@ Scenes are picked in glitchfall with ctrl+g and a letter, which sends `scene <na
 k cpu, u gpu, l traffic, m memory, n gauges, h all, f fish. Digits never switch scenes.
 Keys: space freezes (MEMORY freezes box only), r toggles the rain where the status says so.
 
-Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
+Canvas protocol (see docs/PLUGINS.md): one `row` line per screen row, then `end`.
 A space lets glitchfall's rain show through, U+00A0 is an opaque blank, and
 ^r ^g ^y ^b ^m ^c ^w ^o ^t set the color (uppercase = bold, o = orange, ^t = theme color).
 """

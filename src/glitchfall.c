@@ -1170,7 +1170,7 @@ static void setup_show_reminder(void) {
 
 /* Plugins: external programs in ~/.config/glitchfall/plugins/<name>/ (or
  * plugins/ next to the binary), each with plugin.toml and an executable `run`.
- * The plugin prints protocol lines on stdout (see PLUGINS.md); glitchfall
+ * The plugin prints protocol lines on stdout (see docs/PLUGINS.md); glitchfall
  * draws them in the theme's colors and characters. */
 #define MAX_PLUGINS 16
 #define MAX_BARS 8
@@ -1771,7 +1771,7 @@ static int picker_lines(const char **lines, char store[][64], int max) {
     int n = 0;
     lines[n++] = " plugins ";
     lines[n++] = "";
-    if (!num_plugins) lines[n++] = " none installed, see PLUGINS.md";
+    if (!num_plugins) lines[n++] = " none installed, see docs/PLUGINS.md";
     for (int i = 0; i < num_plugins && n < max; i++) {
         snprintf(store[n], 64, " %d%s%c  %s%s", i + 1, plugins[i].key ? "/" : "  ",
                  plugins[i].key ? plugins[i].key : ' ', plugins[i].name, pl.idx == i ? " (running)" : "");

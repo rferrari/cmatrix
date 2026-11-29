@@ -70,7 +70,8 @@ add_executable(glitchfall src/glitchfall.c)
 # glitchfall looks for plugins next to its binary: in an out-of-source build, link the source tree's plugins/ there
 if(NOT CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
     add_custom_command(TARGET glitchfall POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/plugins $<TARGET_FILE_DIR:glitchfall>/plugins)
+        COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/plugins $<TARGET_FILE_DIR:glitchfall>/plugins
+        VERBATIM)
 endif()
 
 # make start: the inline band (max_rows from the config); make full: the whole terminal. Same as Makefile.am.

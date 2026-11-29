@@ -715,35 +715,6 @@ def drm_client_ns():
     return out
 
 
-def drm_engine_ns():
-    """Total busy ns per (driver, engine) across visible DRM clients (same as sysmon)"""
-    totals, seen = {}, set()
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            fds = os.listdir(f"/proc/{pid}/fdinfo")
-        except OSError:
-            continue
-        for fd in fds:
-            try:
-                with open(f"/proc/{pid}/fdinfo/{fd}") as f:
-                    text = f.read()
-            except OSError:
-                continue
-            if "drm-engine-" not in text:
-                continue
-            client = re.search(r"drm-client-id:\s*(\d+)", text)
-            driver = re.search(r"drm-driver:\s*(\S+)", text)
-            pdev = re.search(r"drm-pdev:\s*(\S+)", text)  # client ids are only unique per device
-            key = (driver.group(1) if driver else "?",
-                   (pdev.group(1) if pdev else "") + "/" + (client.group(1) if client else f"{pid}/{fd}"))
-            if key in seen:
-                continue
-            seen.add(key)
-            for engine, ns in ENGINE.findall(text):
-                totals[(key[0], engine)] = totals.get((key[0], engine), 0) + int(ns)
-    return totals
-
-
 def read_int(path):
     try:
         with open(path) as f:
@@ -889,11 +860,14 @@ class Gauges:
             bars.append(("SWAP", swap / swap_total, f"{gib(swap)}G"))
         disk = shutil.disk_usage("/")
         bars.append(("DISK", disk.used / disk.total, f"{disk.used / disk.total * 100:.0f}%"))
-        gpu = drm_engine_ns()
+        gpu = drm_client_ns()
         if self.gpu_prev and gpu:
-            dt = now - self.gpu_prev[1]
-            busy = [(ns - self.gpu_prev[0].get(k, ns)) / (dt * 1e9) for k, ns in gpu.items()]
-            g = min(1.0, max(busy))
+            dt = max(1e-3, now - self.gpu_prev[1])
+            per_engine = {}  # deltas per client first, then summed per engine (an exiting client can't go negative)
+            for (driver, client, engine), ns in gpu.items():
+                d = max(0, ns - self.gpu_prev[0].get((driver, client, engine), ns))
+                per_engine[(driver, engine)] = per_engine.get((driver, engine), 0) + d
+            g = min(1.0, max(per_engine.values(), default=0) / (dt * 1e9))
             bars.append(("GPU", g, f"{g * 100:.0f}%"))
         self.gpu_prev = (gpu, now)
         for kind, (t, crit) in temps().items():

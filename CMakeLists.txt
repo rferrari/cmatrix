@@ -1,6 +1,6 @@
 # CMake build system for glitchfall (fork of CMatrix)
 
-cmake_minimum_required(VERSION 2.8)
+cmake_minimum_required(VERSION 3.5)
 
 project(glitchfall LANGUAGES C)
 set(VERSION "2.0")
@@ -20,6 +20,7 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/config.h")
     message(STATUS "Looking for include file config.h - missing")
 else()
     message(STATUS "Looking for include file config.h - found")
+    include_directories(${CMAKE_SOURCE_DIR})  # src/glitchfall.c includes it from the top of the tree
 endif()
 
 # configure_file(config.h.in config.h)
@@ -66,11 +67,17 @@ endif()
 
 add_executable(glitchfall src/glitchfall.c)
 
+# glitchfall looks for plugins next to its binary: in an out-of-source build, link the source tree's plugins/ there
+if(NOT CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
+    add_custom_command(TARGET glitchfall POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/plugins $<TARGET_FILE_DIR:glitchfall>/plugins)
+endif()
+
 # make start: the inline band (max_rows from the config); make full: the whole terminal. Same as Makefile.am.
 add_custom_target(start COMMAND $<TARGET_FILE:glitchfall> DEPENDS glitchfall USES_TERMINAL)
 add_custom_target(full COMMAND $<TARGET_FILE:glitchfall> -R 0 DEPENDS glitchfall USES_TERMINAL)
 
-target_link_libraries(glitchfall ${CURSES_LIBRARIES})
+target_link_libraries(glitchfall ${CURSES_LIBRARIES} m)  # m: sin() in the rain animations, like -lm in Makefile.am
 
 install(TARGETS glitchfall DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES docs/glitchfall.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)

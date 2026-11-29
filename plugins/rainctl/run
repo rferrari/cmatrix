@@ -704,7 +704,9 @@ def drm_client_ns():
                 continue
             client = re.search(r"drm-client-id:\s*(\d+)", text)
             driver = re.search(r"drm-driver:\s*(\S+)", text)
-            key = (driver.group(1) if driver else "?", client.group(1) if client else f"{pid}/{fd}")
+            pdev = re.search(r"drm-pdev:\s*(\S+)", text)  # client ids are only unique per device
+            key = (driver.group(1) if driver else "?",
+                   (pdev.group(1) if pdev else "") + "/" + (client.group(1) if client else f"{pid}/{fd}"))
             if key in seen:
                 continue
             seen.add(key)
@@ -731,7 +733,9 @@ def drm_engine_ns():
                 continue
             client = re.search(r"drm-client-id:\s*(\d+)", text)
             driver = re.search(r"drm-driver:\s*(\S+)", text)
-            key = (driver.group(1) if driver else "?", client.group(1) if client else f"{pid}/{fd}")
+            pdev = re.search(r"drm-pdev:\s*(\S+)", text)  # client ids are only unique per device
+            key = (driver.group(1) if driver else "?",
+                   (pdev.group(1) if pdev else "") + "/" + (client.group(1) if client else f"{pid}/{fd}"))
             if key in seen:
                 continue
             seen.add(key)

@@ -1243,7 +1243,10 @@ static void rain_anim_trigger(const char *buf) {
         word[i] = tolower(buf[i]);
     word[i] = '\0';
 
-    if (strcmp(word, "wave") == 0) {
+    if (strcmp(word, "fish") == 0) {
+        rainctl_scene("fish");
+        return;
+    } else if (strcmp(word, "wave") == 0) {
         rain_anim_type = 1;
         rain_anim_intensity = 8;
     } else if (strcmp(word, "enter") == 0) {
@@ -1297,7 +1300,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qRhulmn0123456789", k)) { /* k stays rainctl's own key */
+        if (k > 0 && strchr("?/qRhulmnf0123456789", k)) { /* k stays rainctl's own key */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1476,7 +1479,7 @@ static void plugin_send_key(int k) {
     else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
-/* ctrl+g h/k/u/l/m/n: open rainctl if it isn't running, then show one of its scenes */
+/* ctrl+g h/k/u/l/m/n/f (and typing fish): open rainctl if it isn't running, then show one of its scenes */
 static void rainctl_scene(const char *scene) {
     for (int i = 0; i < num_plugins; i++)
         if (strcmp(plugins[i].name, "rainctl") == 0) {
@@ -1744,7 +1747,7 @@ static int command_help(const char **lines, char store[][64], int max) {
         "",
         " ? help   / plugin list   q quit   Esc back",
         " 1 theme  2 speed  3 density  4 adaptive  5/R reload",
-        " rainctl: k cpu  u gpu  l traffic  m memory  n gauges  h all",
+        " rainctl: k cpu  u gpu  l traffic  m memory  n gauges  h all  f fish",
         " 6-0 plugins 1-5 of the list, or the plugin's key:",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
@@ -1847,6 +1850,7 @@ static void command_run(int k) {
     case 'm': rainctl_scene("memory"); return;
     case 'n': rainctl_scene("gauges"); return;
     case 'h': rainctl_scene("all"); return;
+    case 'f': rainctl_scene("fish"); return;
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {

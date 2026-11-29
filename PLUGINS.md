@@ -26,7 +26,7 @@ Each plugin folder contains:
 | `run` | The program. Must be executable (`chmod +x run`). It's started with the plugin folder as its working directory. |
 | `plugin.toml` | `name`, `description`, `key` (one character), `morph` (`progressive` or `instant`) |
 
-Give a plugin a right-hand key: `y i o , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R`, `h`, `u`, `l`, `m`, `n` or a digit, which are glitchfall's own (`h u l m n` open rainctl scenes), and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
+Give a plugin a right-hand key: `y i o , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R`, `h`, `u`, `l`, `m`, `n`, `f` or a digit, which are glitchfall's own (`h u l m n f` open rainctl scenes), and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
 
 ## Making one
 

@@ -1,4 +1,4 @@
 name = "rainctl"
-description = "[GPU] load/cores | [TRAFFIC] rx/tx | [MEMORY] used% | [GAUGES] bars | [ALL] combined"
+description = "scenes: cpu gpu traffic memory gauges all fish"
 key = "k"
 morph = "instant"

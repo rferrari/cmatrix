@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """glitchfall props: change settings live, and swipe between saved config profiles.
 
-  j/k   move            h/l or space   change the value (applies at once)
+  j/k   up/down (or the arrows)   h/l or space   change the value (applies at once)
   [ ]   previous/next profile           s   save the current settings as a profile
 
 Every change rewrites ~/.config/glitchfall/glitchfall.toml and sends `reload`,
@@ -296,10 +296,10 @@ class Props:
         self.changed()
 
     def key(self, k):
-        if k in ("j", "J"):
-            self.sel = (self.sel + 1) % len(SETTINGS)
-        elif k in ("k", "K"):
+        if k in ("j", "J"):    # j up, k down, like herdr (adam); glitchfall sends the arrows as j/k/h/l
             self.sel = (self.sel - 1) % len(SETTINGS)
+        elif k in ("k", "K"):
+            self.sel = (self.sel + 1) % len(SETTINGS)
         elif k in ("l", "L", "space"):
             self.change(1)
         elif k in ("h", "H"):
@@ -359,7 +359,7 @@ class Props:
             if on and s.note and len(line) + len(s.note) + 6 < w:
                 c.text(y, x0 + 3 + len(line), s.note, "c")
 
-        hint = "j/k move  h/l change  [ ] profile  s save"
+        hint = "j up  k down  h/l change  [ ] profile  s save"
         text, until = self.flash
         bottom = text if time.time() < until else hint
         bottom = f" {bottom} "[:w - 4]

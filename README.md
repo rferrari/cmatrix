@@ -49,9 +49,9 @@ Only these letters switch scenes; the digits never do. Pick another command key 
 keys your terminal or glitchfall already use and says what each one does.
 
 **Typing.** Type a word and it lights up on a small keyboard on screen. Press Enter:
-- `fish` opens the fish;
+- `fish` opens the fish, from the rain or from another scene;
 - `wave` and `enter` play a rain animation, and any other word plays a random one;
-- `stop`, `start` and `rain` go back to plain rain, and `clear` also clears the screen.
+- `stop`, `start` and `rain` go back to plain rain, closing any open scene, and `clear` also clears the screen.
 
 ## Scenes
 
@@ -108,7 +108,8 @@ An old `~/.config/cmatrix/` config is copied over on the first start.
 Plugins are separate programs in any language that draw into glitchfall in the theme's colours and glyphs. They live
 in `~/.config/glitchfall/plugins/` or in `plugins/` next to the binary.
 
-- **props** (`p`): settings over the rain, applied at once. `s` saves a profile, `[`/`]` swipe between profiles.
+- **props** (`p`): settings over the rain, applied at once. `j` up and `k` down (like herdr) or the arrow keys pick a
+  setting, `h`/`l` or left/right change it. `s` saves a profile, `[`/`]` swipe between profiles.
 - **system monitor** (`j`): bars for CPU, memory, swap, disk, GPU and temperatures. The GPU bar reads the kernel's
   per-process GPU statistics, so it needs neither root nor `nvidia-smi`.
 - **rainctl** (`k`): the scenes above.

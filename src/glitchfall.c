@@ -1531,6 +1531,25 @@ static void plugin_send_key(int k) { (void) k; }
 static void rainctl_scene(const char *scene) { (void) scene; flash_msg("plugins need a POSIX system"); }
 #endif
 
+/* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. fish opens the fish;
+ * stop, start, rain and clear close the plugin, back to the rain (adam: typing them in a scene did nothing). */
+static void plugin_word(const char *buf) {
+    static const char *const words[] = {"fish", "stop", "start", "rain", "clear"};
+    size_t n = strlen(buf);
+    for (size_t w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
+        size_t k = strlen(words[w]), i;
+        if (n < k) continue;
+        for (i = 0; i < k && tolower((unsigned char) buf[n - k + i]) == words[w][i]; i++) {}
+        if (i < k) continue;
+        if (w == 0) rainctl_scene("fish");
+        else {
+            plugin_stop();
+            if (w == 4) clear_screen = 1;
+        }
+        return;
+    }
+}
+
 /* One glyph of the active character set, stable for a few frames per cell */
 static void put_glyph(int x, int y, unsigned frame) {
     unsigned h = (unsigned) x * 73856093u ^ (unsigned) y * 19349663u;
@@ -1740,29 +1759,50 @@ static void plugin_toggle(int idx) {
     else plugin_start(idx);
 }
 
-/* Help box: built-in commands, then one line per plugin */
+/* Help box. Every line stays under 64 characters: the box is erased from a 64-character copy of its lines, and a
+ * longer line left a piece of the border behind. Fits the 10-row band: 6 lines plus the frame. */
 static int command_help(const char **lines, char store[][64], int max) {
-    static const char *fixed[] = {
-        " glitchfall commands ",
+    static const char *top[] = {
+        " glitchfall: the command key, then",
         "",
-        " ? help   / plugin list   q quit   Esc back",
-        " 1 theme  2 speed  3 density  4 adaptive  5/R reload",
-        " rainctl: k cpu  u gpu  l traffic  m memory  n gauges  h all  f fish",
-        " 6-0 plugins 1-5 of the list, or the plugin's key:",
+        " scenes   k cpu  u gpu  l traffic  m memory",
+        "          n gauges  h all  f fish",
+        " rain     1 theme  2 speed  3 density  4 adaptive",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
     int n = 0;
-    for (int i = 0; i < (int) (sizeof(fixed) / sizeof(fixed[0])) && n < max; i++)
-        if (roomy || fixed[i][0]) lines[n++] = fixed[i];
-    if (roomy && num_plugins && n < max) lines[n++] = "";
-    for (int i = 0; i < num_plugins && n < max; i++) {
-        if (plugins[i].key)
-            snprintf(store[n], 64, " %c   %s: %s", plugins[i].key, plugins[i].name, plugins[i].desc);
-        else
-            snprintf(store[n], 64, " -   %s (%s)", plugins[i].name, plugins[i].note);
+    for (int i = 0; i < (int) (sizeof(top) / sizeof(top[0])) && n < max; i++)
+        if (roomy || top[i][0]) lines[n++] = top[i];
+
+    /* Plugins with their own key, wrapped under one label (rainctl's key is the scenes line's k) */
+    char line[64], item[48];
+    snprintf(line, sizeof(line), " plugins ");
+    for (int i = 0; i <= num_plugins && n < max - 1; i++) {
+        if (i < num_plugins && (!plugins[i].key || strcmp(plugins[i].name, "rainctl") == 0)) continue;
+        if (i < num_plugins) snprintf(item, sizeof(item), "%c %s", plugins[i].key, plugins[i].name);
+        else snprintf(item, sizeof(item), "/ list  6-0 slots");
+        if (strlen(line) + 1 + strlen(item) > 60) {
+            snprintf(store[n], 64, "%s", line);
+            lines[n] = store[n];
+            n++;
+            snprintf(line, sizeof(line), "         ");
+        }
+        size_t used = strlen(line);
+        snprintf(line + used, sizeof(line) - used, "%s%s", line[used - 1] == ' ' ? " " : "  ", item);
+    }
+    if (n < max) {
+        snprintf(store[n], 64, "%s", line);
         lines[n] = store[n];
         n++;
     }
+    for (int i = 0; i < num_plugins && n < max; i++)  /* Plugins without a usable key, and why */
+        if (!plugins[i].key) {
+            snprintf(store[n], 64, " -        %.20s (%.30s)", plugins[i].name, plugins[i].note);
+            lines[n] = store[n];
+            n++;
+        }
+    if (roomy && n < max) lines[n++] = "";
+    if (n < max) lines[n++] = " ? help  5 reload  q quit  Esc back";
     return n;
 }
 
@@ -1889,6 +1929,28 @@ static void draw_box(const char **lines, int n, int erase) {
         }
     }
     if (!erase) attroff(COLOR_PAIR(mcolor) | A_BOLD);
+}
+
+/* After an Esc: a terminal sends an arrow key as Esc [ A (or Esc O A). Returns the vim letter plugins use for it
+ * (j up, k down, l right, h left), 0 for a lone Esc, or -1 for another escape sequence, which is dropped. Before
+ * this, an arrow in props closed it. */
+static int esc_sequence(void) {
+    int c = wgetch(stdscr);
+    if (c == ERR) return 0;
+    if (c != '[' && c != 'O') {
+        ungetch(c);
+        return 0;
+    }
+    int last;
+    do last = wgetch(stdscr);
+    while (last != ERR && !((last >= 'A' && last <= 'Z') || (last >= 'a' && last <= 'z') || last == '~'));
+    switch (last) {
+    case 'A': return 'j'; /* j is up and k down, like herdr (adam) */
+    case 'B': return 'k';
+    case 'C': return 'l';
+    case 'D': return 'h';
+    }
+    return -1;
 }
 
 /* Command key indicator and help box, drawn on top of the rain each frame */
@@ -2295,15 +2357,23 @@ if (console) {
                 cmd_pending = 0;
                 command_run(keypress);
             } else if (keypress == 27) {
-                plugin_stop(); /* Esc: back to the rain */
+                int arrow = esc_sequence();
+                if (arrow > 0 && pl.idx >= 0) plugin_send_key(arrow); /* arrows move in plugins, like h j k l */
+                else if (arrow == 0) plugin_stop(); /* Esc: back to the rain */
             } else if (keypress == command_key) {
                 cmd_pending = 1;
                 cmd_since = time(NULL);
             } else if (pl.idx >= 0 && keypress != 'q' && keypress != '\r' && keypress != '\n') {
                 plugin_send_key(keypress); /* The plugin owns the keys, except quit */
+                if (keypress > ' ' && keypress < 127) { /* ...and remembers them quietly, for plugin_word() on Enter */
+                    if (keypad_len == (int) sizeof(keypad_buf) - 1) memmove(keypad_buf, keypad_buf + 1, keypad_len--);
+                    keypad_buf[keypad_len++] = keypress;
+                    keypad_buf[keypad_len] = '\0';
+                }
             } else if (keypress == '\r' || keypress == '\n') {
                 /* Enter: trigger rain animation based on typed keyword */
-                rain_anim_trigger(keypad_buf);
+                if (pl.idx >= 0) plugin_word(keypad_buf);
+                else rain_anim_trigger(keypad_buf);
                 keypad_len = 0;
                 keypad_until = time(NULL) + 3;
             } else if (keypress >= 32 && keypress < 127 && cmd_pending == 0) {

@@ -21,6 +21,12 @@
   - `m` → rainctl **MEMORY** scene
   - `n` → rainctl **GAUGES** scene
   Pick your own key in `--setup` by pressing it. Setup refuses keys that are already taken (terminal keys like `ctrl+c`, `ctrl+z` or `ctrl+s`, or glitchfall's own keys) and says what each one does. If nothing arrives, something outside glitchfall, like herdr, tmux or kitty, is catching the key. Saved as `command_key = "ctrl+g"`.
+- **Keypad overlay**: type printable keys (letters, numbers, symbols) to see them highlighted in QWERTY positions on screen for 10 seconds. Press **Enter** to trigger a rain animation from the typed keyword:
+  - `wave`: a sine wave in the rain
+  - `enter`: a burst down
+  - `stop`, `start`, `rain`: back to plain rain; `clear` also clears the screen
+  - `animation` or any other word: a random effect
+  Press `ctrl+g` then any key to clear the keypad early.
 - **Plugins**: separate programs in any language that draw into glitchfall, in the theme's colours and characters. See [PLUGINS.md](PLUGINS.md).
   - **props** (`ctrl+g`, `p`): settings over the rain. `j`/`k` pick a setting, `h`/`l` change it, and it applies at once. Changing a look setting (speed, colour, characters…) on a preset theme switches to `custom`, starting from that preset. `s` saves the settings as a profile in `~/.config/glitchfall/profiles/`, `[`/`]` swipe between profiles. The first change or swipe saves what you had as `autosave`.
   - **sysmon** (`ctrl+g`, `j`): bars for CPU, memory, swap, disk, GPU, CPU temperature and SSD temperature. The GPU bar reads the kernel's per-process GPU statistics, so it needs neither root nor `nvidia-smi`. Bars grow row by row like falling rain, or appear at once with `morph = "instant"`.

@@ -1232,6 +1232,7 @@ static void flash_msg(const char *text);
 static int rain_anim_type = 0;      /* 0=none, 1=wave, 2=enter, 3=random */
 static time_t rain_anim_until = 0;
 static int rain_anim_intensity = 0;
+static int clear_screen = 0;
 
 /* Keyword detection and rain animation trigger */
 static void rain_anim_trigger(const char *buf) {
@@ -1247,7 +1248,14 @@ static void rain_anim_trigger(const char *buf) {
     } else if (strcmp(word, "enter") == 0) {
         rain_anim_type = 2;
         rain_anim_intensity = 10;
-    } else if (i > 0) {
+    } else if (strcmp(word, "stop") == 0 || strcmp(word, "start") == 0 || strcmp(word, "rain") == 0) {
+        rain_anim_type = 0;
+        rain_anim_intensity = 0;
+    } else if (strcmp(word, "clear") == 0) {
+        rain_anim_type = 0;
+        rain_anim_intensity = 0;
+        clear_screen = 1;
+    } else if (i > 0) { /* "animation" or any other word */
         rain_anim_type = 3;
         rain_anim_intensity = 4 + (rand() % 4);
     } else {
@@ -1780,6 +1788,7 @@ static void density_next(void) {
 /* The second key after the command key. Left of the keyboard (1-5) is the
  * system, the right hand (6-0 slots and letters) is plugins. */
 static void command_run(int k) {
+    keypad_len = 0;  /* Clear keypad overlay on any command key action */
     switch (k) {
     case '?':
         help_until = time(NULL) + 6;
@@ -2240,6 +2249,19 @@ if (console) {
         count++;
         if (count > 4) {
             count = 1;
+        }
+
+        if (clear_screen) {
+            clear();
+            for (j = 0; j < COLS; j++) {
+                for (i = 0; i < LINES; i++) {
+                    matrix[i][j].val = ' ';
+                    matrix[i][j].is_head = 0;
+                }
+                spaces[j] = 0;
+                length[j] = 0;
+            }
+            clear_screen = 0;
         }
 
         if ((keypress = wgetch(stdscr)) != ERR) {

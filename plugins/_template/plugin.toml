@@ -2,6 +2,6 @@ name = "myplugin"
 description = "What it shows, in a few words"
 # Second key after the command key (default ctrl+g). Use a right-hand key:
 # y u i o h l n m , . [ ] (? / q R and the digits are built in).
-key = "u"
+key = "y"
 # progressive: bars grow row by row; instant: full height at once
 morph = "progressive"

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """glitchfall rainctl: scenes drawn in rain glyphs over the rain, from live system data.
 
-  [GPU]      2.5D skyline, one building per GPU engine, lit windows = load (r=rain)
+  [CPU]      2.5D skyline, one building per CPU core, lit windows = load (r=rain)
+  [GPU]      the same skyline, one building per GPU engine, named on the street (r=rain)
   [TRAFFIC]  network traffic: outbound rx right, inbound tx left
   [MEMORY]   box fills with RAM used; allocations fall in, frees rise out (space=freeze box)
   [GAUGES]   sysmon bars: cpu mem swap disk gpu temp over rain (r=rain)
@@ -11,7 +12,7 @@ Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
 
 Scenes are picked in glitchfall with ctrl+g and a letter, which sends `scene <name>`:
-k gpu, l traffic, m memory, n gauges, h all. Digits never switch scenes.
+k cpu, u gpu, l traffic, m memory, n gauges, h all. Digits never switch scenes.
 Keys: space freezes (MEMORY freezes box only), r toggles the rain where the status says so.
 
 Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
@@ -77,10 +78,8 @@ class Sampler:
 
     def __init__(self):
         self.cpu_prev = self.net_prev = self.vm_prev = None
-        self.gpu_prev = None
         self.cores = [0.0]
         self.cpu = 0.0
-        self.gpu_cores = [0.0]
         self.rx = self.tx = 0.0          # bytes/s
         self.alloc = self.freed = 0.0    # bytes/s of pages allocated / freed
         self.mem = {}                    # /proc/meminfo in kB
@@ -100,12 +99,6 @@ class Sampler:
     @property
     def mem_cache(self):  # kB of reclaimable cache
         return max(0, self.mem.get("MemAvailable", 0) - self.mem.get("MemFree", 0))
-
-    @property
-    def gpu(self):
-        if self.gpu_cores:
-            return sum(self.gpu_cores) / len(self.gpu_cores)
-        return 0.0
 
     def sample(self, force=False):
         now = time.time()
@@ -168,47 +161,6 @@ class Sampler:
             self.freed = max(0, freed - self.vm_prev[1]) * page / dt
         self.vm_prev = (alloc, freed)
 
-        # GPU utilization (try multiple sources)
-        gpu_cores = []
-        try:
-            # AMD/Intel via /sys/class/drm
-            import glob
-            for path in glob.glob("/sys/class/drm/card*/device/gpu_busy_percent"):
-                with open(path) as f:
-                    val = int(f.read().strip())
-                    gpu_cores.append(val / 100.0)
-        except (OSError, ValueError):
-            pass
-        try:
-            # NVIDIA via nvidia-smi
-            import subprocess
-            out = subprocess.check_output(
-                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                stderr=subprocess.DEVNULL, timeout=0.1
-            ).decode().strip()
-            for line in out.splitlines():
-                gpu_cores.append(int(line.strip()) / 100.0)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            pass
-        if not gpu_cores:
-            # Fallback: check /sys/class/drm/card*/engine/*/busy_percent
-            try:
-                import glob
-                for path in glob.glob("/sys/class/drm/card*/engine/*/busy_percent"):
-                    with open(path) as f:
-                        val = int(f.read().strip())
-                        gpu_cores.append(val / 100.0)
-            except (OSError, ValueError):
-                pass
-        if not gpu_cores:
-            gpu_cores = [0.0]
-        if self.gpu_prev and len(self.gpu_prev) == len(gpu_cores):
-            use = []
-            for i, (curr, prev) in enumerate(zip(gpu_cores, self.gpu_prev)):
-                use.append(curr)  # already a percentage 0-1
-            self.gpu_cores = use or [0.0]
-        self.gpu_prev = gpu_cores
-
 
 def human(rate):
     for unit in ("B", "KB", "MB", "GB"):
@@ -253,18 +205,27 @@ class Canvas:
         return out
 
 
-class GPU:
-    """A 2.5D skyline: one building per GPU (or GPU engine).
+class CPU:
+    """A 2.5D skyline: one building per CPU core (cores grouped when they don't fit).
     Each is a box in oblique projection: a front face whose lit windows are
-    the engine's load, a darker side face receding up and to the right, and a
-    rooftop that heats up with the engine. Solid, so the rain never shows through
+    the core's load, a darker side face receding up and to the right, and a
+    rooftop that heats up with the core. Solid, so the rain never shows through
     a building; the sky is opaque too unless `r` lets the rain back in."""
-    name = "gpu"
+    name = "cpu"
+    lit, lit_side = "Y", "y"  # window colours: front, side face
 
     def __init__(self, rows, cols, data):
         self.rows, self.cols, self.data = rows, cols, data
         self.rain = False
-        n = len(data.gpu_cores)
+        self.layout(len(self.loads()))
+        self.tick = 0
+
+    def loads(self):
+        """(label, load 0-1) per building source"""
+        return [("", c) for c in self.data.cores]
+
+    def layout(self, n):
+        rows, cols = self.rows, self.cols
         ground = rows - 1
         top = 2 if rows > 6 else 1
         # Depth k rows up = 2k columns right (cells are about twice as tall as wide)
@@ -286,12 +247,12 @@ class GPU:
         # A few fixed stars for the opaque night sky
         self.stars = [(random.randint(top, max(top, ground - tallest)), random.randrange(cols))
                       for _ in range(cols // 12)]
-        self.tick = 0
+        self.n = n
 
     def load(self, g):
-        cores = self.data.cores
-        per = len(cores) / self.groups
-        chunk = cores[int(g * per):int((g + 1) * per)] or cores[:1]
+        loads = [v for _, v in self.loads()] or [0.0]
+        per = len(loads) / self.groups
+        chunk = loads[int(g * per):int((g + 1) * per)] or loads[:1]
         return sum(chunk) / len(chunk)
 
     def key(self, k):
@@ -341,7 +302,7 @@ class GPU:
                         c.glyph(y, x, self.tick, "t", period=10)
                     elif up % 2 == 0:
                         lit = (h - 1 - up, w - 2) in b["lit"]
-                        c.glyph(y, x, self.tick, "y" if lit else "b", period=10)
+                        c.glyph(y, x, self.tick, self.lit_side if lit else "b", period=10)
                     else:
                         c.put(y, x, NBSP)
 
@@ -363,7 +324,7 @@ class GPU:
                     if dy == h - 1 or dx in (0, w - 1):
                         c.glyph(y, x, self.tick, roof if dy == h - 1 else "T", period=8)
                     elif (h - 1 - dy, dx) in b["lit"]:
-                        c.glyph(y, x, self.tick, "Y", period=2 if load > 0.5 else 3)
+                        c.glyph(y, x, self.tick, self.lit, period=2 if load > 0.5 else 3)
                     else:
                         c.put(y, x, NBSP)
 
@@ -381,7 +342,105 @@ class GPU:
                 c.glyph(front_top - k - 1, ax, self.tick, "R" if self.tick % 6 < 3 else "r", period=1)
 
     def status(self):
-        return f"[GPU]  load: {self.data.gpu * 100:3.0f}%  cores: {len(self.data.gpu_cores)}  [r=rain]"
+        return f"[CPU]  load: {self.data.cpu * 100:3.0f}%  cores: {len(self.data.cores)}  [r=rain]"
+
+
+ENGINE_SHORT = {"render": "3D", "copy": "COPY", "video": "VIDEO", "video-enhance": "VE", "compute": "COMP",
+                "gfx": "GFX", "dec": "DEC", "enc": "ENC"}
+
+
+def nvidia_awake():
+    """True when an NVIDIA GPU is powered up. Asking nvidia-smi about a sleeping laptop GPU
+    wakes it and keeps it awake, so the GPU scene only asks when it's already on."""
+    import glob
+    states = []
+    for path in glob.glob("/sys/bus/pci/drivers/nvidia/0000:*/power/runtime_status"):
+        try:
+            with open(path) as f:
+                states.append(f.read().strip())
+        except OSError:
+            pass
+    return any(s == "active" for s in states)
+
+
+def nvidia_loads():
+    """[(label, load)] for each NVIDIA GPU: shader, memory controller, encoder, decoder"""
+    import subprocess
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,utilization.memory,"
+                              "utilization.encoder,utilization.decoder", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=1).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    loads = []
+    for line in out.splitlines():
+        try:
+            vals = [int(v) / 100 for v in line.split(",")]
+        except ValueError:
+            continue
+        loads += list(zip(("NV", "NVMEM", "NVENC", "NVDEC"), vals))
+    return loads
+
+
+class GPU(CPU):
+    """The same skyline, one building per GPU engine: the kernel's per-client DRM engine
+    counters (Intel, AMD…) plus NVIDIA through nvidia-smi while that GPU is awake.
+    Windows are cyan, and each building's engine is named on the street."""
+    name = "gpu"
+    lit, lit_side = "C", "c"
+
+    def __init__(self, rows, cols, data):
+        self.prev, self.last, self.engines, self.nv = None, 0.0, [], "none"
+        self.sample()
+        super().__init__(rows, cols, data)
+
+    def sample(self):
+        now = time.monotonic()
+        if now - self.last < 1.0 and self.engines:
+            return
+        ns = drm_engine_ns()
+        engines = []
+        if self.prev:
+            dt = max(1e-3, now - self.prev[1])
+            for (driver, engine), v in sorted(ns.items()):
+                busy = (v - self.prev[0].get((driver, engine), v)) / (dt * 1e9)
+                engines.append((ENGINE_SHORT.get(engine, engine[:5].upper()), min(1.0, max(0.0, busy))))
+        else:
+            engines = [(ENGINE_SHORT.get(e, e[:5].upper()), 0.0) for _, e in sorted(ns)]
+        self.prev = (ns, now)
+        if nvidia_awake():
+            nv = nvidia_loads()
+            self.nv = "on" if nv else "no data"
+            engines += nv
+        else:
+            import glob
+            self.nv = "asleep" if glob.glob("/sys/bus/pci/drivers/nvidia/0000:*") else "none"
+            if self.nv == "asleep":
+                engines.append(("NV zz", 0.0))
+        self.engines = engines or [("GPU", 0.0)]
+        self.last = now
+
+    def loads(self):
+        return self.engines
+
+    def step(self):
+        self.sample()
+        if len(self.engines) != self.n:  # an engine came or went (NVIDIA woke up): new skyline
+            self.layout(len(self.engines))
+        super().step()
+
+    def draw(self, c):
+        super().draw(c)
+        if self.groups != len(self.engines):
+            return  # grouped: no room for a name per building
+        ground = self.rows - 1
+        for b, (label, _) in zip(self.buildings, self.engines):
+            label = label[:b["w"]]
+            c.text(ground, b["x"] + (b["w"] - len(label)) // 2, label, "W")
+
+    def status(self):
+        busiest = max(self.engines, key=lambda e: e[1])
+        return f"[GPU]  busiest: {busiest[0]} {busiest[1] * 100:.0f}%  engines: {len(self.engines)}  nvidia: {self.nv}  [r=rain]"
 
 
 class Traffic:
@@ -916,7 +975,7 @@ class All:
         return f"[ALL]  {len(self.parts)} scenes"
 
 
-SCENES = [GPU, Traffic, Memory, Gauges]
+SCENES = [CPU, GPU, Traffic, Memory, Gauges]
 All.KINDS = list(SCENES)
 SCENES.append(All)
 

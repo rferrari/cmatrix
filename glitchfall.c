@@ -1297,7 +1297,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qRhlmn0123456789", k)) { /* k stays rainctl's own key */
+        if (k > 0 && strchr("?/qRhulmn0123456789", k)) { /* k stays rainctl's own key */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1476,7 +1476,7 @@ static void plugin_send_key(int k) {
     else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
-/* ctrl+g h/k/l/m/n: open rainctl if it isn't running, then show one of its scenes */
+/* ctrl+g h/k/u/l/m/n: open rainctl if it isn't running, then show one of its scenes */
 static void rainctl_scene(const char *scene) {
     for (int i = 0; i < num_plugins; i++)
         if (strcmp(plugins[i].name, "rainctl") == 0) {
@@ -1744,7 +1744,7 @@ static int command_help(const char **lines, char store[][64], int max) {
         "",
         " ? help   / plugin list   q quit   Esc back",
         " 1 theme  2 speed  3 density  4 adaptive  5/R reload",
-        " rainctl: k cpu  l traffic  m memory  n gauges  h all",
+        " rainctl: k cpu  u gpu  l traffic  m memory  n gauges  h all",
         " 6-0 plugins 1-5 of the list, or the plugin's key:",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
@@ -1841,7 +1841,8 @@ static void command_run(int k) {
         return;
     }
     /* rainctl scenes: letters only, digits never switch scenes */
-    case 'k': rainctl_scene("gpu"); return;
+    case 'k': rainctl_scene("cpu"); return;
+    case 'u': rainctl_scene("gpu"); return;
     case 'l': rainctl_scene("traffic"); return;
     case 'm': rainctl_scene("memory"); return;
     case 'n': rainctl_scene("gauges"); return;

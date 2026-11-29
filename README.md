@@ -69,8 +69,9 @@ cycling like the rain. They come from the rainctl plugin and read live data.
 - **GAUGES** (`n`): the system monitor's bars (CPU, memory, swap, disk, GPU, temperatures) as glyph columns.
 - **ALL** (`h`): every data scene stacked. It's made for full screen.
 - **FISH** (`f`): a clownfish swims to its anemone and back over dark water. Heavy glyphs fill its body and light ones
-  its see-through fins, so it has volume. It turns by narrowing head-on, the tentacles sway and bubbles rise. The rain
-  stays off here; `r` brings it back.
+  its see-through fins, so it has volume. It follows the CPU: the idler the machine, the faster it swims; under load it
+  drifts. It turns by narrowing head-on, the tentacles sway and bubbles rise. The rain stays off here; `r` brings it
+  back.
 
 Space freezes a scene.
 

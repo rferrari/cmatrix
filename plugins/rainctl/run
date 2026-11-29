@@ -7,7 +7,7 @@
   [MEMORY]   box fills with RAM used; allocations fall in, frees rise out (space=freeze box)
   [GAUGES]   sysmon bars: cpu mem swap disk gpu temp over rain (r=rain)
   [ALL]      all data scenes stacked, each with own status line
-  [FISH]     a clownfish swimming to its anemone, over dark water (r=rain)
+  [FISH]     a clownfish swimming to its anemone, faster when the CPU is idle (r=rain)
 
 Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
@@ -936,14 +936,15 @@ class Gauges:
 
 class Fish:
     """A clownfish swimming to its anemone and back, drawn in the theme's glyphs over dark water.
-    No live data: a calm scene. The rain stays off, because falling glyphs would read as more
-    sea life; r lets it back in. The body's glyphs travel with the fish like scales, the fins
+    Tied to the CPU (adam): the idler the machine, the faster it swims and beats its tail; under load it
+    slows to a drift. The rain stays off, because falling glyphs would read as more sea life; r lets it back in. The body's glyphs travel with the fish like scales, the fins
     shimmer, the anemone's tentacles sway, and a few bubbles rise.
     The fish turns by narrowing to a head-on sliver and widening again the other way."""
     name = "fish"
 
     def __init__(self, rows, cols, data):
-        self.rows, self.cols = rows, cols
+        self.rows, self.cols, self.data = rows, cols, data
+        self.pace = 1.0  # 1.6 on an idle machine, 0.4 at full CPU, eased
         self.rain = False
         self.tick = 0
         self.phase = 0.0
@@ -991,13 +992,15 @@ class Fish:
 
     def step(self):
         self.tick += 1
-        self.phase += 0.9
+        target = 0.4 + 1.2 * (1 - min(1.0, max(0.0, self.data.cpu)))
+        self.pace += (target - self.pace) * 0.1   # about two seconds to settle, so it never jerks
+        self.phase += 0.9 * self.pace
         if self.turn is not None:
-            self.turn += 1 / 7
+            self.turn += self.pace / 7
             if self.turn >= 1:
                 self.facing, self.turn = -self.facing, None
         else:
-            self.x += self.facing * self.speed
+            self.x += self.facing * self.speed * self.pace
             if (self.facing > 0 and self.x >= self.xr) or (self.facing < 0 and self.x <= self.xl):
                 self.turn = 0.0
         for b in self.bubbles:
@@ -1112,7 +1115,8 @@ class Fish:
             c.glyph(int(by), int(round(bx + 0.8 * math.sin(wob))), self.tick, "c", period=2)
 
     def status(self):
-        return "[FISH]  a clownfish and its anemone  [r=rain]"
+        mood = "darting" if self.pace > 1.3 else ("swimming" if self.pace > 0.8 else "drifting")
+        return f"[FISH]  cpu {self.data.cpu * 100:.0f}%: {mood}  [r=rain]"
 
 
 class Band:

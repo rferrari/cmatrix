@@ -1225,8 +1225,9 @@ static char keypad_buf[32];
 static int keypad_len = 0;
 static time_t keypad_until = 0;
 
-/* Forward declaration */
+/* Forward declarations */
 static void flash_msg(const char *text);
+static void rainctl_scene(const char *scene);
 
 /* Rain animation state triggered by keywords on Enter */
 static int rain_anim_type = 0;      /* 0=none, 1=wave, 2=enter, 3=random */
@@ -1296,7 +1297,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qR0123456789", k)) {
+        if (k > 0 && strchr("?/qRhlmn0123456789", k)) { /* k stays rainctl's own key */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1475,6 +1476,17 @@ static void plugin_send_key(int k) {
     else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
+/* ctrl+g h/k/l/m/n: open rainctl if it isn't running, then show one of its scenes */
+static void rainctl_scene(const char *scene) {
+    for (int i = 0; i < num_plugins; i++)
+        if (strcmp(plugins[i].name, "rainctl") == 0) {
+            if (pl.idx != i) plugin_start(i);
+            plugin_send("scene %s\n", scene);
+            return;
+        }
+    flash_msg("rainctl plugin not found");
+}
+
 /* Read whatever the plugin has written; stop it if it exited */
 static void plugin_poll(void) {
     if (pl.idx < 0) return;
@@ -1513,6 +1525,7 @@ static void plugin_stop(void) {}
 static void plugin_start(int idx) { (void) idx; flash_msg("plugins need a POSIX system"); }
 static void plugin_poll(void) {}
 static void plugin_send_key(int k) { (void) k; }
+static void rainctl_scene(const char *scene) { (void) scene; flash_msg("plugins need a POSIX system"); }
 #endif
 
 /* One glyph of the active character set, stable for a few frames per cell */
@@ -1731,6 +1744,7 @@ static int command_help(const char **lines, char store[][64], int max) {
         "",
         " ? help   / plugin list   q quit   Esc back",
         " 1 theme  2 speed  3 density  4 adaptive  5/R reload",
+        " rainctl: k cpu  l traffic  m memory  n gauges  h all",
         " 6-0 plugins 1-5 of the list, or the plugin's key:",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
@@ -1826,23 +1840,12 @@ static void command_run(int k) {
         else flash_msg("no plugin in that slot");
         return;
     }
-    case 'k': /* rainctl: city -> cpu */
-    case 'l': /* rainctl: highway -> network */
-    case 'm': /* rainctl: memory */
-    case 'n': { /* rainctl: gauges */
-        int scene = (k == 'k') ? '1' : (k == 'l') ? '2' : (k == 'm') ? '3' : '4';
-        for (int i = 0; i < num_plugins; i++) {
-            if (strcmp(plugins[i].name, "rainctl") == 0) {
-                if (pl.idx != i) {
-                    plugin_start(i);
-                }
-                plugin_send_key(scene);
-                return;
-            }
-        }
-        flash_msg("rainctl plugin not found");
-        return;
-    }
+    /* rainctl scenes: letters only, digits never switch scenes */
+    case 'k': rainctl_scene("gpu"); return;
+    case 'l': rainctl_scene("traffic"); return;
+    case 'm': rainctl_scene("memory"); return;
+    case 'n': rainctl_scene("gauges"); return;
+    case 'h': rainctl_scene("all"); return;
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {

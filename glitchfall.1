@@ -154,11 +154,15 @@ Open rainctl MEMORY scene
 .I "n"
 Open rainctl GAUGES scene
 .TP
+.I "h"
+Open rainctl ALL scenes, stacked
+.TP
 .I "Esc"
 Cancel, or close the running plugin
 .PP
 Each plugin also has its own key, e.g. ctrl+g then p for props (settings
 and profiles), j for sysmon, k for rainctl.
+Digits never switch rainctl scenes; only the letters above do.
 Plugins live in ~/.config/glitchfall/plugins/ and in plugins/ next to the
 binary; see PLUGINS.md.
 .SH BUGS

@@ -26,7 +26,7 @@ Each plugin folder contains:
 | `run` | The program. Must be executable (`chmod +x run`). It's started with the plugin folder as its working directory. |
 | `plugin.toml` | `name`, `description`, `key` (one character), `morph` (`progressive` or `instant`) |
 
-Give a plugin a right-hand key: `y u i o h l n m , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R` or a digit, which are glitchfall's own, and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
+Give a plugin a right-hand key: `y u i o , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R`, `h`, `l`, `m`, `n` or a digit, which are glitchfall's own (`h l m n` open rainctl scenes), and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
 
 ## Making one
 
@@ -73,6 +73,7 @@ Send the whole frame each time. A row is cut off at 4096 bytes, so send a colour
 | `size <rows> <cols>` | Sent at start and whenever the terminal is resized |
 | `theme <name>` | Sent at start |
 | `key <k>` | A key pressed while the plugin is open: the character itself, or `space` / `tab` |
+| `scene <name>` | rainctl only: `ctrl+g` and a scene letter picked this scene. Other plugins never get it. |
 | `quit` | The plugin is closing. Exit now. |
 
 While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key.

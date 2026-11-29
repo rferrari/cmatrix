@@ -20,6 +20,9 @@
   - `l` → rainctl **TRAFFIC** scene
   - `m` → rainctl **MEMORY** scene
   - `n` → rainctl **GAUGES** scene
+  - `h` → rainctl **ALL** scenes stacked
+
+  Scenes switch only with these letters: digits keep their glitchfall jobs and never switch scenes.
   Pick your own key in `--setup` by pressing it. Setup refuses keys that are already taken (terminal keys like `ctrl+c`, `ctrl+z` or `ctrl+s`, or glitchfall's own keys) and says what each one does. If nothing arrives, something outside glitchfall, like herdr, tmux or kitty, is catching the key. Saved as `command_key = "ctrl+g"`.
 - **Keypad overlay**: type printable keys (letters, numbers, symbols) to see them highlighted in QWERTY positions on screen for 10 seconds. Press **Enter** to trigger a rain animation from the typed keyword:
   - `wave`: a sine wave in the rain
@@ -30,7 +33,7 @@
 - **Plugins**: separate programs in any language that draw into glitchfall, in the theme's colours and characters. See [PLUGINS.md](PLUGINS.md).
   - **props** (`ctrl+g`, `p`): settings over the rain. `j`/`k` pick a setting, `h`/`l` change it, and it applies at once. Changing a look setting (speed, colour, characters…) on a preset theme switches to `custom`, starting from that preset. `s` saves the settings as a profile in `~/.config/glitchfall/profiles/`, `[`/`]` swipe between profiles. The first change or swipe saves what you had as `autosave`.
   - **sysmon** (`ctrl+g`, `j`): bars for CPU, memory, swap, disk, GPU, CPU temperature and SSD temperature. The GPU bar reads the kernel's per-process GPU statistics, so it needs neither root nor `nvidia-smi`. Bars grow row by row like falling rain, or appear at once with `morph = "instant"`.
-  - **rainctl** (`ctrl+g`, `k`): scenes drawn over the rain in the theme's own glyphs, which keep cycling like the rain, from live data. `1` **GPU**: a 2.5D skyline of solid buildings, one per GPU engine: lit windows on the front = its load, a receding side face, and a rooftop that turns yellow then red as the engine heats up. The sky is opaque, a night sky with a few stars; `r` lets the rain back in. `2` **TRAFFIC**: network traffic, outbound cars drive right, inbound left, road edges flow with the traffic. `3` **MEMORY**: a box that fills with used memory and cache; page allocations rain in from above, freed pages float out; space freezes the box while the rain continues. `4` **GAUGES**: sysmon's bars (CPU, memory, swap, disk, GPU, temperatures) as glyph columns that grow row by row over the rain. `n`/Tab next scene, space freezes it (except MEMORY where space freezes only the box).
+  - **rainctl** (`ctrl+g`, `k`): scenes drawn over the rain in the theme's own glyphs, which keep cycling like the rain, from live data. **GPU** (`k`): a 2.5D skyline of solid buildings, one per GPU engine: lit windows on the front = its load, a receding side face, and a rooftop that turns yellow then red as the engine heats up. The sky is opaque, a night sky with a few stars; `r` lets the rain back in. **TRAFFIC** (`l`): network traffic, outbound cars drive right, inbound left, road edges flow with the traffic. **MEMORY** (`m`): a box that fills with used memory and cache; page allocations rain in from above, freed pages float out; space freezes the box while the rain continues. **GAUGES** (`n`): sysmon's bars (CPU, memory, swap, disk, GPU, temperatures) as glyph columns that grow row by row over the rain. **ALL** (`h`): every scene stacked. Space freezes the scene (except MEMORY where space freezes only the box).
   - `ctrl+g`, `/` lists installed plugins. `plugins/_template` is a starting point for your own.
 - **Adaptive mode** (on by default, Linux only):
   - Once a second it reads system CPU usage from `/proc/stat` and available memory from `/proc/meminfo`.

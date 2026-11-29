@@ -10,7 +10,9 @@
 Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
 
-Keys: 1-4/n/tab switch scene, space freezes (MEMORY freezes box only).
+Scenes are picked in glitchfall with ctrl+g and a letter, which sends `scene <name>`:
+k gpu, l traffic, m memory, n gauges, h all. Digits never switch scenes.
+Keys: space freezes (MEMORY freezes box only), r toggles the rain where the status says so.
 
 Canvas protocol (see PLUGINS.md): one `row` line per screen row, then `end`.
 A space lets glitchfall's rain show through, U+00A0 is an opaque blank, and
@@ -911,7 +913,7 @@ class All:
             band.text(0, 1, f" {part.status()} ", "T")  # each band's own title on its first row
 
     def status(self):
-        return f"[ALL]  {len(self.parts)} scenes  [1-4/n=switch space=freeze]"
+        return f"[ALL]  {len(self.parts)} scenes"
 
 
 SCENES = [GPU, Traffic, Memory, Gauges]
@@ -947,13 +949,13 @@ def main():
                     scene = None
                 elif words[0] == "theme" and len(words) == 2:
                     GLYPHS.set_theme(words[1])
+                elif words[0] == "scene" and len(words) == 2:
+                    names = [s.name for s in SCENES]
+                    if words[1] in names:
+                        index, scene = names.index(words[1]), None
                 elif words[0] == "key" and len(words) == 2:
                     k = words[1]
-                    if k.isdigit() and 1 <= int(k) <= len(SCENES):
-                        index, scene = int(k) - 1, None
-                    elif k in ("n", "tab"):
-                        index, scene = (index + 1) % len(SCENES), None
-                    elif k == "space":
+                    if k == "space":
                         if isinstance(scene, Memory):
                             if getattr(scene, '_frozen', False):
                                 scene.unfreeze()
@@ -976,7 +978,7 @@ def main():
         canvas = Canvas(rows, cols)
         if rows >= 6 and cols >= 20:
             scene.draw(canvas)
-        hint = ("[space=freeze box]" if isinstance(scene, Memory) else "[1-4/n=switch space=freeze]") + ("  [frozen]" if (isinstance(scene, Memory) and getattr(scene, '_frozen', False)) or frozen else "")
+        hint = ("[space=freeze box]" if isinstance(scene, Memory) else "[space=freeze]") + ("  [frozen]" if (isinstance(scene, Memory) and getattr(scene, '_frozen', False)) or frozen else "")
         status = scene.status()
         canvas.text(0, 0, f" {status} ", "T")
         if len(status) + len(hint) + 4 < cols:

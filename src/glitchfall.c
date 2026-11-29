@@ -2226,11 +2226,18 @@ if (console) {
     plugin_scan();
     if (start_plugin) {
         int found = 0;
-        for (i = 0; i < num_plugins; i++)
-            if (strcmp(plugins[i].name, start_plugin) == 0) { plugin_start(i); found = 1; break; }
+        for (i = 0; i < num_plugins && !found; i++) {
+            /* By its name or its folder: "system monitor" lives in plugins/sysmon, and --plugin sysmon is the usage example */
+            const char *slash = strrchr(plugins[i].dir, '/');
+            const char *folder = slash ? slash + 1 : plugins[i].dir;
+            if (strcmp(plugins[i].name, start_plugin) == 0 || strcmp(folder, start_plugin) == 0) {
+                plugin_start(i);
+                found = 1;
+            }
+        }
         if (!found) {
             char text[96];
-            snprintf(text, sizeof(text), "no plugin named %s, see ctrl+g p", start_plugin);
+            snprintf(text, sizeof(text), "no plugin named %s, see ctrl+g /", start_plugin);
             flash_msg(text);
         }
     }

@@ -937,7 +937,7 @@ class Gauges:
 class Fish:
     """A clownfish swimming to its anemone and back, drawn in the theme's glyphs over dark water.
     Tied to the CPU (adam): the idler the machine, the faster it swims and beats its tail; under load it
-    slows to a drift. The rain stays off, because falling glyphs would read as more sea life; r lets it back in. The body's glyphs travel with the fish like scales, the fins
+    slows to a drift. The rain is on by default, r toggles it. The body's glyphs travel with the fish like scales, the fins
     shimmer, the anemone's tentacles sway, and a few bubbles rise.
     The fish turns by narrowing to a head-on sliver and widening again the other way."""
     name = "fish"
@@ -945,7 +945,7 @@ class Fish:
     def __init__(self, rows, cols, data):
         self.rows, self.cols, self.data = rows, cols, data
         self.pace = 1.0  # 1.6 on an idle machine, 0.4 at full CPU, eased
-        self.rain = False
+        self.rain = True
         self.tick = 0
         self.phase = 0.0
         self.bed = rows - 1 if rows < 16 else rows - 2   # first row of sand

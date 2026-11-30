@@ -10,6 +10,7 @@ and it draws live scenes from your machine in the rain's own glyphs.
 Full screen (`make full`):
 
 ![The fish scene, full screen](docs/img/full-fish.png)
+![Fish scene side view, full screen](docs/img/full-fish-side.png)
 
 glitchfall started from [cmatrix](https://github.com/abishekvashok/cmatrix) by Chris Allegretta and Abishek V Ashok,
 and it keeps cmatrix's GPL-3.0 licence. The rain is still theirs; the band, themes, command key, plugins and scenes
@@ -70,8 +71,7 @@ cycling like the rain. They come from the rainctl plugin and read live data.
 - **ALL** (`h`): every data scene stacked. It's made for full screen.
 - **FISH** (`f`): a clownfish swims to its anemone and back over dark water. Heavy glyphs fill its body and light ones
   its see-through fins, so it has volume. It follows the CPU: the idler the machine, the faster it swims; under load it
-  drifts. It turns by narrowing head-on, the tentacles sway and bubbles rise. The rain stays off here; `r` brings it
-  back.
+  drifts. It turns by narrowing head-on, the tentacles sway and bubbles rise. Rain is on by default; `r` toggles it.
 
 Space freezes a scene.
 

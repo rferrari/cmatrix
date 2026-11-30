@@ -1,6 +1,15 @@
 # glitchfall
 **Your machine, drawn in digital rain.**
 
+## Why
+
+I've always been a cmatrix fan, but I felt it was missing something: it looked great and did nothing. So I
+hacked it to show my system instead. Now it's always open in a small 10-row band at the top of my terminal, and I check
+my machine in Matrix style: CPU cores as a skyline, network as traffic, memory filling a box. When I want to relax,
+it's a clownfish or a night trek through the mountains.
+
+— vaipraonde
+
 ![ALL: every live scene stacked, full screen](docs/img/demo-all.gif)
 
 glitchfall is the Matrix rain for your terminal, turned into a live view of your computer. CPU cores become a night

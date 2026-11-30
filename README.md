@@ -1,172 +1,82 @@
 # glitchfall
+**Your machine, drawn in digital rain.**
 
-Digital rain for your terminal, in a 10-row band. It's calm and cheap on CPU, it reacts to system load,
-and it draws live scenes from your machine in the rain's own glyphs.
+![ALL: every live scene stacked, full screen](docs/img/demo-all.gif)
 
-![The rain in its 10-row band](docs/img/band-rain.png)
-![CPU skyline: one building per core, lit windows = load](docs/img/band-cpu.png)
-![A clownfish and its anemone, in the band](docs/img/band-fish.png)
+glitchfall is the Matrix rain for your terminal, turned into a live view of your computer. CPU cores become a night
+skyline, network traffic becomes cars, memory fills a box, and a clownfish swims faster when your machine is idle.
 
-Full screen (`make full`):
+It never competes with your work. Adaptive mode is on from the start (Linux): as the CPU gets busy the rain slows down, up to
+4× slower at full load, and when memory runs low fewer streams start. It sits in a 10-row band above your prompt, out
+of the way.
 
-![The fish scene, full screen](docs/img/full-fish.png)
-![Fish scene side view, full screen](docs/img/full-fish-side.png)
 
-glitchfall started from [cmatrix](https://github.com/abishekvashok/cmatrix) by Chris Allegretta and Abishek V Ashok,
-and it keeps cmatrix's GPL-3.0 licence. The rain is still theirs; the band, themes, command key, plugins and scenes
-were built here.
 
-## Start
+## Scenes from your machine
+
+Press `ctrl+g`, then one letter.
+
+| Key | Scene | What you see |
+|---|---|---|
+| `k` | **CPU** | a skyline, one building per core; lit windows are the load |
+| `u` | **GPU** | the same skyline for your GPU's engines, without waking a sleeping laptop GPU |
+| `l` | **Traffic** | network traffic as cars, in and out |
+| `m` | **Memory** | a box filling with used memory; pages rain in and float out |
+| `n` | **Gauges** | CPU, memory, swap, disk, GPU and temperatures as glyph columns |
+| `h` | **All** | every live scene at once, made for full screen |
+| `f` | **Fish** | a clownfish and its anemone; it darts when the CPU is idle and drifts under load |
+| `i` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
+
+| In the 10-row band | | |
+|---|---|---|
+| ![The rain in its 10-row band](docs/img/band-rain.png) | ![CPU skyline: one building per core, lit windows = load](docs/img/band-cpu.png) | ![A clownfish and its anemone, in the band](docs/img/band-fish.png) |
+| The rain | CPU skyline | The fish |
+
+| Full screen (`make full`) | | |
+|---|---|---|
+| ![The fish scene, full screen](docs/img/full-fish.png) | ![GAUGES: system bars as glyph columns, full screen](docs/img/full-gauges.png) | ![PIONEER: the alpine trek](docs/img/demo-pioneer.gif) |
+| The fish | Gauges | Pioneer |
+
+## Why you'll keep it open
+
+- **Light on your machine, and on your terminal.** Every rain frame makes the terminal redraw, so glitchfall draws 5–8
+  frames per second instead of cmatrix's 25. In kitty, the `matrix` theme costs the terminal 2.1% CPU and 0.8% GPU,
+  against 8.5% and 2.65% at cmatrix's speed: about a quarter of the CPU and a third of the GPU. glitchfall itself
+  stays at 1–5% of one core and 3–6 MiB of RAM.
+  [How we measured it](docs/GUIDE.md#resource-use).
+- **Out of the way.** It takes a 10-row band at the top of the terminal, not the whole screen, and your prompt stays below it.
+  `make full` for full screen.
+- **It reacts.** The `pulse` theme changes with the load: calm `ghost` when idle, green `matrix`, then `fire`, and
+  sparse, slow `ice` when the machine is overloaded.
+- **Ten themes.** `matrix` katakana, `hacker` hex, `neon`, `retro`, `ghost`, `fire`, `ice`, `pulse`, `cycle`, or
+  your own.
+- **Type to it.** Type `fish`, `pioneer`, `wave` or `clear` and press Enter.
+- **Plugins in any language.** A plugin is a small program that prints lines; glitchfall draws them in the rain. Start
+  from `plugins/_template`.
+
+## Try it
 
 You need a C compiler, autotools and the ncurses headers (`ncurses-devel` or `libncurses-dev`).
 
 ```sh
-autoreconf -i && ./configure   # once
-make start                     # build and run in the inline band (10 rows)
-make full                      # build and run full screen
+git clone https://github.com/rferrari/cmatrix glitchfall && cd glitchfall
+autoreconf -i && ./configure
+make start        # the 10-row band
+make full         # full screen
 ```
 
-The first run opens `--setup` to pick a theme. Run `./glitchfall --setup` again at any time.
+The first run asks you to pick a theme. Then press `ctrl+g` and `?` for help.
 
-## Keys
+## Learn more
 
-Press the command key (`ctrl+g` by default), then one more key.
+- [Guide](docs/GUIDE.md): keys, scenes, themes, config, options and resource use
+- [Plugin protocol](docs/PLUGINS.md)
+- [Man page](docs/glitchfall.1)
+- [Further developments](docs/IDEAS.md): ideas, not decided yet
 
-| Key | What it does |
-|---|---|
-| `?` | Help |
-| `/` | Plugin list |
-| `q` | Quit |
-| `Esc` | Cancel, or close the open scene or plugin |
-| `1` `2` `3` `4` | Next theme, speed, density; adaptive mode on/off |
-| `5` or `R` | Reload the config |
-| `6`–`0` | Open plugins 1–5 of the list |
-| `k` `u` `l` `m` `n` | Scenes: CPU, GPU, traffic, memory, gauges |
-| `h` | All the data scenes, stacked |
-| `f` | The fish |
-| `p` `j` | Plugins: props (settings and profiles), system monitor |
+## Credits
 
-Only these letters switch scenes; the digits never do. Pick another command key in `--setup` by pressing it. Setup refuses
-keys your terminal or glitchfall already use and says what each one does.
-
-**Typing.** Type a word and it lights up on a small keyboard on screen. Press Enter:
-- `fish` opens the fish, from the rain or from another scene;
-- `wave` and `enter` play a rain animation, and any other word plays a random one;
-- `stop`, `start` and `rain` go back to plain rain, closing any open scene, and `clear` also clears the screen.
-
-## Scenes
-
-Scenes are drawn in the theme's glyphs (katakana for `matrix`, hex for `hacker`, Latin otherwise), and the glyphs keep
-cycling like the rain. They come from the rainctl plugin and read live data.
-
-- **CPU** (`k`): a 2.5D skyline, one building per core (grouped when they don't fit). Lit windows are the core's load,
-  and the roof turns yellow, then red, as it gets busy. The night sky is opaque; `r` lets the rain back in.
-- **GPU** (`u`): the same skyline with cyan windows, one building per GPU engine, named on the street. It reads the
-  kernel's engine counters (Intel, AMD) and asks `nvidia-smi` only while an NVIDIA card is already awake, so it never
-  wakes a sleeping laptop GPU.
-- **TRAFFIC** (`l`): network traffic as cars, outbound to the right and inbound to the left.
-- **MEMORY** (`m`): a box that fills with used memory and cache. New pages rain in and freed ones float out; space
-  freezes the box.
-- **GAUGES** (`n`): the system monitor's bars (CPU, memory, swap, disk, GPU, temperatures) as glyph columns.
-- **ALL** (`h`): every data scene stacked. It's made for full screen.
-- **FISH** (`f`): a clownfish swims to its anemone and back over dark water. Heavy glyphs fill its body and light ones
-  its see-through fins, so it has volume. It follows the CPU: the idler the machine, the faster it swims; under load it
-  drifts. It turns by narrowing head-on, the tentacles sway and bubbles rise. Rain is on by default; `r` toggles it.
-
-Space freezes a scene.
-
-## Themes
-
-`matrix` (green katakana, the film look), `hacker` (bold green hex, fast), `neon`, `retro`, `ghost`, `fire`, `ice`,
-`pulse`, `cycle` and `custom`. Preset themes use their own speed and density; saved values apply only to `custom`.
-
-- **pulse** follows the system load. It changes only after a state has held for about 3 seconds:
-  - idle (CPU under 10%): `ghost`;
-  - light (10–40%): `matrix`;
-  - busy (40–75%): `fire`;
-  - freezing (CPU over 75%, or under 10% RAM free): `ice`, sparse and slow, so it stays out of the way.
-- **cycle** brings the rain back in the next theme each time you close a plugin.
-
-**Adaptive mode** (on by default, Linux): above 10% total CPU the rain slows down, up to 4× at 100%. Under 25% free
-memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive = 0` in the config.
-
-## Config
-
-`~/.config/glitchfall/glitchfall.toml`, under `[general]`. The command line overrides it.
-
-- `max_rows`: the height of the band (default 10). When the terminal is taller, glitchfall clears the screen and draws
-  a band of that many rows at the top, like `fzf --height`. Your prompt and scrollback move up, out of the way, and
-  quitting clears the band. 0 means always full screen; `-R` sets
-  it for one run.
-- `command_key`, for example `"ctrl+g"`.
-- `theme`, plus speed, density and colour for `custom`.
-
-An old `~/.config/cmatrix/` config is copied over on the first start.
-
-## Plugins
-
-Plugins are separate programs in any language that draw into glitchfall in the theme's colours and glyphs. They live
-in `~/.config/glitchfall/plugins/` or in `plugins/` next to the binary.
-
-- **props** (`p`): settings over the rain, applied at once. `j` up and `k` down (like herdr) or the arrow keys pick a
-  setting, `h`/`l` or left/right change it. `s` saves a profile, `[`/`]` swipe between profiles.
-- **system monitor** (`j`): bars for CPU, memory, swap, disk, GPU and temperatures. The GPU bar reads the kernel's
-  per-process GPU statistics, so it needs neither root nor `nvidia-smi`.
-- **rainctl** (`k`): the scenes above.
-
-To write one, start from `plugins/_template`. The protocol is in [docs/PLUGINS.md](docs/PLUGINS.md).
-
-## Options
-
-```
-glitchfall -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup]
- -a  asynchronous scroll             -A  adaptive mode off
- -b  bold characters on              -B  all characters bold
- -c  Japanese characters             -n  no bold (default)
- -r  rainbow                         -m  lambda mode
- -k  characters change while falling -o  old-style scrolling
- -s  screensaver: exit on a key      -L  lock mode
- -l  Linux console font              -x  X window mode (mtx.pcf)
- -f  force the linux $TERM type      -t tty  use this tty
- -u delay  0–30, x10 ms per frame (default 14)
- -C color  rain colour (default green)
- -M message  a message in the middle of the screen
- -P, --plugin name  start with a plugin open
- -R, --rows n  band height (default 10, 0 = full screen)
- --setup  interactive setup     -h  help     -V  version
-```
-
-The full reference is the man page, [docs/glitchfall.1](docs/glitchfall.1).
-
-## Resource use
-
-glitchfall is meant as a light system monitor. The preset themes run at 5–8 frames per second, not cmatrix's 25, because
-your terminal redraws on every frame. glitchfall itself never uses the GPU; kitty does, to draw the text.
-
-kitty's GPU and CPU while showing glitchfall, 110×32 window, Intel Arrow Lake graphics, from the kernel's per-process
-GPU statistics:
-
-| What's on screen | Frame time | kitty GPU | kitty CPU |
-|---|---|---|---|
-| Idle shell | – | 0.00% | 0.0% |
-| cmatrix speed (`-u 4`) | 40 ms | 2.65% | 8.5% |
-| `matrix` theme | 140 ms | 0.80% | 2.1% |
-| `hacker` theme | 120 ms | 0.91% | 2.1% |
-| `pulse` theme, idle machine | 200 ms | 0.49–0.59% | 0.7–0.9% |
-| system monitor plugin | ~1 redraw/s | 0.08% | 0.0% |
-
-glitchfall's own process uses 1–5% of one CPU core and 3–6 MiB of RAM, depending on the window size. For less, pick a
-slower theme (`ghost`, `retro`, `pulse`) or `-u 20`.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `src/` | The program (`glitchfall.c`) |
-| `plugins/` | props, system monitor, rainctl and the template |
-| `docs/` | The man page, the plugin protocol, screenshots |
-
-## Licence
-
-GPL-3.0, see [COPYING](COPYING). glitchfall started from cmatrix, © Chris Allegretta and Abishek V Ashok; their notices
-are kept in the source.
+glitchfall started from [cmatrix](https://github.com/abishekvashok/cmatrix) by Chris Allegretta and Abishek V Ashok.
+The rain is still theirs; the band, themes, scenes and plugins were built here. The Pioneer scene is ported from the intro scene
+Highlander wrote for [pioneer-cli](https://github.com/coinmastersguild/pioneer-cli) (MIT). The fish was inspired by
+[prompt](https://github.com/bio-informatician/prompt), bio-informatician's ASCII clownfish and anemone. Licence: GPL-3.0, see [COPYING](COPYING).

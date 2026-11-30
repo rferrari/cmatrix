@@ -3,16 +3,7 @@
 Digital rain for your terminal, in a 10-row band. It's calm and cheap on CPU, it reacts to system load,
 and it draws live scenes from your machine in the rain's own glyphs.
 
-## Screenshots
-
-![The rain in its 10-row band](img/band-rain.png)
-![CPU skyline: one building per core, lit windows = load](img/band-cpu.png)
-![A clownfish and its anemone, in the band](img/band-fish.png)
-
-Full screen (`make full`):
-
-![The fish scene, full screen](img/full-fish.png)
-![GAUGES: system bars as glyph columns, full screen](img/full-gauges.png)
+Screenshots and demos are in the [README](../README.md).
 
 glitchfall started from [cmatrix](https://github.com/abishekvashok/cmatrix) by Chris Allegretta and Abishek V Ashok,
 and it keeps cmatrix's GPL-3.0 licence. The rain is still theirs; the band, themes, command key, plugins and scenes
@@ -173,7 +164,7 @@ slower theme (`ghost`, `retro`, `pulse`) or `-u 20`.
 |---|---|
 | `src/` | The program (`glitchfall.c`) |
 | `plugins/` | props, system monitor, rainctl and the template |
-| `docs/` | This guide, the man page, the plugin protocol, ideas (`IDEAS.md`), screenshots and demo GIFs |
+| `docs/` | This guide, the man page, the plugin protocol, ideas (`IDEAS.md`); images for the README in `docs/img/` |
 
 ## Licence
 

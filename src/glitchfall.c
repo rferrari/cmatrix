@@ -155,7 +155,7 @@ int pulse_theme = 0; /* "pulse" theme: look follows system load */
 double theme_density = 1.0; /* Share of columns allowed to start streams */
 int cycle_idx = 0;
 int quitting = 0;
-int max_rows = 10;   /* Taller terminals get an inline band this high; 0 = full screen */
+int max_rows = 0;    /* 0 = full screen (the default); n > 0 = an inline band of n rows in taller terminals */
 int banner_rows = 0; /* Height of the active inline band, 0 when full screen */
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
 int cmd_pending = 0; /* Command key pressed, waiting for the second key */
@@ -288,7 +288,7 @@ void usage(void) {
     printf(" -t [tty]: Set tty to use\n");
     printf(" --setup: Run interactive setup to configure default settings\n");
     printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
-    printf(" -R, --rows [n]: Draw in an inline band of n rows when the terminal is taller (default 10, 0 = full screen)\n");
+    printf(" -R, --rows [n]: Draw in an inline band of n rows when the terminal is taller (default 0 = full screen)\n");
 }
 
 void version(void) {
@@ -893,7 +893,7 @@ static int config_load(cmatrix_config_t *config) {
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
     config->adaptive = toml_get_int(toml, "adaptive", 1);
-    config->max_rows = toml_get_int(toml, "max_rows", 10);
+    config->max_rows = toml_get_int(toml, "max_rows", 0);
     int ck = cmdkey_parse(toml_get_str(toml, "command_key", "ctrl+g"));
     config->command_key = ck >= 0 ? ck : 7;
     const char *msg = toml_get_str(toml, "message", NULL);
@@ -1062,7 +1062,7 @@ static void setup_command_key(cmatrix_config_t *config) {
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
-    config.max_rows = 10;
+    config.max_rows = 0;
     config.command_key = 7;
     setup_sane_tty();
     config_load(&config);
@@ -1422,7 +1422,7 @@ static void plugin_start(int idx) {
 static void config_reload(int quiet) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
-    config.max_rows = 10;
+    config.max_rows = 0;
     config.command_key = command_key;
     if (config_load(&config)) {
         config_apply(&config);
@@ -2041,7 +2041,7 @@ int main(int argc, char *argv[]) {
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
     saved_config.adaptive = 1;
-    saved_config.max_rows = 10;
+    saved_config.max_rows = 0;
     saved_config.command_key = 7;
     config_migrate_from_cmatrix();
     config_load(&saved_config);

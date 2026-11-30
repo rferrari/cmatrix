@@ -4,11 +4,14 @@ glitchfall_LDADD = -lm
 
 man_MANS = docs/glitchfall.1
 
-# Run glitchfall from the tree: start = the inline band (max_rows from the config, 10 by default),
-# full = the whole terminal
-.PHONY: start full build
+# Run glitchfall from the tree: start = the config's setting (full screen by default),
+# full = the whole terminal, band = a 10-row band above the prompt
+.PHONY: start full band build
 start: glitchfall
 	@./glitchfall
+
+band: glitchfall
+	@./glitchfall -R 10
 
 full: glitchfall
 	@./glitchfall -R 0

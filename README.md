@@ -4,14 +4,13 @@
 glitchfall is the Matrix rain for your terminal, turned into a live view of your computer. CPU cores become a night
 skyline, network traffic becomes cars, memory fills a box, and a clownfish swims faster when your machine is idle.
 
-**Why??** I love cmatrix, but it looked great and did nothing. So I hacked it to show my system. Now it lives in a
-10-row band on top of my terminal, to inspect system stats, or as an animation to relax.
+**Why??** I love cmatrix, but it looked great and did nothing. So I hacked it to show my system. Now it's always open in
+a terminal next to my work, to inspect system stats, or as an animation to relax.
 
 ![ALL: every live scene stacked, full screen](docs/img/demo-all.gif)
 
 It never competes with your work. Adaptive mode is on from the start (Linux): as the CPU gets busy the rain slows down, up to
-4× slower at full load, and when memory runs low fewer streams start. It sits in a 10-row band above your prompt, out
-of the way.
+4× slower at full load, and when memory runs low fewer streams start.
 
 ## Scenes from your machine
 
@@ -28,9 +27,9 @@ Press `ctrl+g`, then one letter.
 | `f` | **Fish** | a clownfish and its anemone; it darts when the CPU is idle and drifts under load |
 | `i` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
 
-| In the 10-row band | | |
+| In a small window | | |
 |---|---|---|
-| ![The rain in its 10-row band](docs/img/band-rain.png) | ![CPU skyline: one building per core, lit windows = load](docs/img/band-cpu.png) | ![A clownfish and its anemone, in the band](docs/img/band-fish.png) |
+| ![The rain in a small window](docs/img/band-rain.png) | ![CPU skyline: one building per core, lit windows = load](docs/img/band-cpu.png) | ![A clownfish and its anemone, in a small window](docs/img/band-fish.png) |
 | The rain | CPU skyline | The fish |
 
 | Full screen (`make full`) | | |
@@ -45,8 +44,8 @@ Press `ctrl+g`, then one letter.
   against 8.5% and 2.65% at cmatrix's speed: about a quarter of the CPU and a third of the GPU. glitchfall itself
   stays at 1–5% of one core and 3–6 MiB of RAM.
   [How we measured it](docs/GUIDE.md#resource-use).
-- **Out of the way.** It takes a 10-row band at the top of the terminal, not the whole screen, and your prompt stays below it.
-  `make full` for full screen.
+- **Fits any window.** Full screen by default, and it follows the terminal as you resize it: keep it big, or in a small
+  split next to your work. Prefer a band above your prompt? `-R 10`.
 - **It reacts.** The `pulse` theme changes with the load: calm `ghost` when idle, green `matrix`, then `fire`, and
   sparse, slow `ice` when the machine is overloaded.
 - **Ten themes.** `matrix` katakana, `hacker` hex, `neon`, `retro`, `ghost`, `fire`, `ice`, `pulse`, `cycle`, or
@@ -62,8 +61,8 @@ You need a C compiler, autotools and the ncurses headers (`ncurses-devel` or `li
 ```sh
 git clone https://github.com/rferrari/cmatrix glitchfall && cd glitchfall
 autoreconf -i && ./configure
-make start        # the 10-row band
-make full         # full screen
+make start        # full screen, follows the window
+make band         # or a 10-row band above your prompt
 ```
 
 The first run asks you to pick a theme. Then press `ctrl+g` and `?` for help.

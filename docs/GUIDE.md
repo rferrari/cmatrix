@@ -1,6 +1,6 @@
 # glitchfall guide
 
-Digital rain for your terminal, in a 10-row band. It's calm and cheap on CPU, it reacts to system load,
+Digital rain for your terminal, full screen and following the window as you resize it. It's calm and cheap on CPU, it reacts to system load,
 and it draws live scenes from your machine in the rain's own glyphs.
 
 Screenshots and demos are in the [README](../README.md).
@@ -15,7 +15,8 @@ You need a C compiler, autotools and the ncurses headers (`ncurses-devel` or `li
 
 ```sh
 autoreconf -i && ./configure   # once
-make start                     # build and run in the inline band (10 rows)
+make start                     # build and run, full screen (the default)
+make band                      # a 10-row band above your prompt instead
 make full                      # build and run full screen
 ```
 
@@ -94,9 +95,9 @@ memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive
 
 `~/.config/glitchfall/glitchfall.toml`, under `[general]`. The command line overrides it.
 
-- `max_rows`: the height of the band (default 10). When the terminal is taller, glitchfall clears the screen and draws
-  a band of that many rows at the top instead of taking the whole screen. Your prompt and scrollback move up, out of the way, and
-  quitting clears the band. 0 means always full screen; `-R` sets
+- `max_rows`: 0 (the default) is full screen, and the rain follows the window as you resize it. A number above 0 draws a
+  band of that many rows at the top instead, when the terminal is taller: your prompt and scrollback move up, out of the
+  way, and quitting clears the band. `-R` sets
   it for one run.
 - `command_key`, for example `"ctrl+g"`.
 - `theme`, plus speed, density and colour for `custom`.
@@ -132,7 +133,7 @@ glitchfall -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup
  -C color  rain colour (default green)
  -M message  a message in the middle of the screen
  -P, --plugin name  start with a plugin open
- -R, --rows n  band height (default 10, 0 = full screen)
+ -R, --rows n  band height (default 0 = full screen)
  --setup  interactive setup     -h  help     -V  version
 ```
 

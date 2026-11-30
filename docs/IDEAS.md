@@ -23,3 +23,10 @@ numbered, with who proposed it and when.
    The Pioneer port showed that another project's terminal scene can live in the rain. Other candidates with an open
    licence could follow, each credited and keeping its notice.
    Open: which ones, and does each one still read with the theme's glyphs?
+
+5. **Rain that follows the real weather** (adam, 2026-11-30)
+   Set a location, and the rain follows the weather there: heavy rain when it's raining outside, a light drizzle or none
+   when it's dry, maybe snow-like glyphs in snow. A weather scene could show the forecast in the rain's glyphs too.
+   Open: which weather source (a free API with no key, such as Open-Meteo), and how often it's asked? glitchfall makes no
+   network calls today, so this should be opt-in, off by default, with the location typed by the user (never looked up
+   from the IP). What does it do offline?

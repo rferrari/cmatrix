@@ -74,9 +74,9 @@ Add a message in the center of the screen
 Set tty to use
 .TP
 .I "\-R rows, \-\-rows rows"
-In a terminal taller than this, draw in an inline band of this many rows
-under the prompt instead of full screen (default 10, from max_rows in the
-config file; 0 means always full screen).
+Draw in an inline band of this many rows under the prompt, when the terminal
+is taller, instead of full screen (default 0: full screen, following the
+terminal as it is resized; from max_rows in the config file).
 .TP
 .I "\-P name, \-\-plugin name"
 Start with a plugin open, e.g. \-\-plugin sysmon.

@@ -74,9 +74,10 @@ if(NOT CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)
         VERBATIM)
 endif()
 
-# make start: the inline band (max_rows from the config); make full: the whole terminal. Same as Makefile.am.
+# make start: the config's setting (full screen by default); make full: the whole terminal; make band: a 10-row band. Same as Makefile.am.
 add_custom_target(start COMMAND $<TARGET_FILE:glitchfall> DEPENDS glitchfall USES_TERMINAL)
 add_custom_target(full COMMAND $<TARGET_FILE:glitchfall> -R 0 DEPENDS glitchfall USES_TERMINAL)
+add_custom_target(band COMMAND $<TARGET_FILE:glitchfall> -R 10 DEPENDS glitchfall USES_TERMINAL)
 
 target_link_libraries(glitchfall ${CURSES_LIBRARIES} m)  # m: sin() in the rain animations, like -lm in Makefile.am
 

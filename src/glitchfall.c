@@ -1246,6 +1246,9 @@ static void rain_anim_trigger(const char *buf) {
     if (strcmp(word, "fish") == 0) {
         rainctl_scene("fish");
         return;
+    } else if (strcmp(word, "pioneer") == 0) {
+        rainctl_scene("pioneer");
+        return;
     } else if (strcmp(word, "wave") == 0) {
         rain_anim_type = 1;
         rain_anim_intensity = 8;
@@ -1300,7 +1303,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qRhulmnf0123456789", k)) { /* k stays rainctl's own key */
+        if (k > 0 && strchr("?/qRhulmnfi0123456789", k)) { /* k stays rainctl's own key */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1479,7 +1482,7 @@ static void plugin_send_key(int k) {
     else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
-/* ctrl+g h/k/u/l/m/n/f (and typing fish): open rainctl if it isn't running, then show one of its scenes */
+/* ctrl+g h/k/u/l/m/n/f/i (and typing fish or pioneer): open rainctl if it isn't running, then show one of its scenes */
 static void rainctl_scene(const char *scene) {
     for (int i = 0; i < num_plugins; i++)
         if (strcmp(plugins[i].name, "rainctl") == 0) {
@@ -1532,9 +1535,9 @@ static void rainctl_scene(const char *scene) { (void) scene; flash_msg("plugins 
 #endif
 
 /* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. fish opens the fish;
- * stop, start, rain and clear close the plugin, back to the rain (adam: typing them in a scene did nothing). */
+ * pioneer opens the pioneer trek; stop, start, rain and clear close the plugin, back to the rain (adam: typing them in a scene did nothing). */
 static void plugin_word(const char *buf) {
-    static const char *const words[] = {"fish", "stop", "start", "rain", "clear"};
+    static const char *const words[] = {"fish", "stop", "start", "rain", "clear", "pioneer"};
     size_t n = strlen(buf);
     for (size_t w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
         size_t k = strlen(words[w]), i;
@@ -1542,6 +1545,7 @@ static void plugin_word(const char *buf) {
         for (i = 0; i < k && tolower((unsigned char) buf[n - k + i]) == words[w][i]; i++) {}
         if (i < k) continue;
         if (w == 0) rainctl_scene("fish");
+        else if (w == 5) rainctl_scene("pioneer");
         else {
             plugin_stop();
             if (w == 4) clear_screen = 1;
@@ -1766,7 +1770,7 @@ static int command_help(const char **lines, char store[][64], int max) {
         " glitchfall: the command key, then",
         "",
         " scenes   k cpu  u gpu  l traffic  m memory",
-        "          n gauges  h all  f fish",
+        "          n gauges  h all  f fish  i pioneer",
         " rain     1 theme  2 speed  3 density  4 adaptive",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
@@ -1891,6 +1895,7 @@ static void command_run(int k) {
     case 'n': rainctl_scene("gauges"); return;
     case 'h': rainctl_scene("all"); return;
     case 'f': rainctl_scene("fish"); return;
+    case 'i': rainctl_scene("pioneer"); return;
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {

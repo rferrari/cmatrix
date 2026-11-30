@@ -26,7 +26,7 @@ Each plugin folder contains:
 | `run` | The program. Must be executable (`chmod +x run`). It's started with the plugin folder as its working directory. |
 | `plugin.toml` | `name`, `description`, `key` (one character), `morph` (`progressive` or `instant`) |
 
-Give a plugin a right-hand key: `y i o , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R`, `h`, `u`, `l`, `m`, `n`, `f` or a digit, which are glitchfall's own (`h u l m n f` open rainctl scenes), and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
+Give a plugin a right-hand key: `y o , . [ ]` are free (`p` is props, `j` sysmon, `k` rainctl). A plugin's key can't be `?`, `/`, `q`, `R`, `h`, `u`, `l`, `m`, `n`, `f`, `i` or a digit, which are glitchfall's own (`h u l m n f i` open rainctl scenes), and two plugins can't share a key. If that happens, the help box says why and the plugin is only reachable from the `ctrl+g`, `/` list.
 
 ## Making one
 
@@ -76,7 +76,7 @@ Send the whole frame each time. A row is cut off at 4096 bytes, so send a colour
 | `scene <name>` | rainctl only: `ctrl+g` and a scene letter picked this scene. Other plugins never get it. |
 | `quit` | The plugin is closing. Exit now. |
 
-While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key. Arrow keys arrive as letters: up `j`, down `k`, left `h`, right `l` (j up, like herdr). Typing `stop`, `start`, `rain` or `clear` and Enter closes the plugin; `fish` switches to rainctl's fish.
+While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key. Arrow keys arrive as letters: up `j`, down `k`, left `h`, right `l` (j up, like herdr). Typing `stop`, `start`, `rain` or `clear` and Enter closes the plugin; `fish` switches to rainctl's fish and `pioneer` to its pioneer trek.
 
 After `quit`, glitchfall closes the pipes and sends `SIGTERM`, then `SIGKILL` if the plugin is still running 200 ms later. Reading stdin is optional.
 

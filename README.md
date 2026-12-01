@@ -26,6 +26,7 @@ Press `ctrl+g`, then one letter.
 | `d` | **Disk** | each disk a reservoir behind a dam: the water is how full it is, reads and writes pour over the spillway |
 | `h` | **All** | every live scene at once, made for full screen |
 | `f` | **Aqua** | a fish and its anemone, in seven colours (`c`); it darts when the CPU is idle and drifts under load |
+| `b` | **Fire** | a campfire: the flame is your battery, sparks fly as the CPU heats up (the heat alone without a battery) |
 | `t` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
 
 | In a small window | | |

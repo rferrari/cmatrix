@@ -42,6 +42,7 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `h` | All the data scenes, stacked |
 | `f` | Aqua, the fish |
 | `t` | The pioneer trek (the mountains) |
+| `b` | Fire: a campfire, the flame is the battery and the sparks the CPU's heat |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |
 
 Only these letters switch scenes; the digits never do. Pick another command key in `--setup` by pressing it. Setup refuses

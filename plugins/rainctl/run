@@ -8,6 +8,7 @@
   [GAUGES]   sysmon bars: cpu mem swap disk gpu temp over rain (r=rain)
   [DISK]     each disk a reservoir behind a dam: water level = how full, spillway = reads and writes (r=rain)
   [ALL]      all data scenes stacked, each with own status line
+  [FIRE]     a campfire: the flame is the battery, sparks fly as the CPU heats up (r=rain)
   [AQUA]     a fish swimming to its anemone, faster when the CPU is idle (c=colour, r=rain)
   [PIONEER]  pioneer-cli's alpine night: a walk up the trail to the lake, faster when the CPU is idle (r=rain)
 
@@ -15,7 +16,7 @@ Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
 
 Scenes are picked in glitchfall with ctrl+g and a letter, which sends `scene <name>`:
-k cpu, u gpu, l traffic, m memory, n gauges, d disk, h all, f aqua, t pioneer (the mountains). Digits never switch scenes.
+k cpu, u gpu, l traffic, m memory, n gauges, d disk, h all, f aqua, t pioneer (the mountains), b fire. Digits never switch scenes.
 Keys: space freezes (MEMORY freezes box only), r toggles the rain where the status says so.
 
 Canvas protocol (see docs/PLUGINS.md): one `row` line per screen row, then `end`.
@@ -43,6 +44,7 @@ from scenes.traffic import Traffic  # noqa: E402
 from scenes.memory import Memory  # noqa: E402
 from scenes.gauges import Gauges  # noqa: E402
 from scenes.disk import Disk  # noqa: E402
+from scenes.fire import Fire  # noqa: E402
 from scenes.all import All  # noqa: E402
 from scenes.aqua import Aqua  # noqa: E402
 from scenes.pioneer import Pioneer  # noqa: E402
@@ -50,7 +52,7 @@ from scenes.pioneer import Pioneer  # noqa: E402
 
 SCENES = [CPU, GPU, Traffic, Memory, Gauges, Disk]
 All.KINDS = list(SCENES)  # ALL stacks the data scenes, not the aquarium or the pioneer trek
-SCENES += [All, Aqua, Pioneer]
+SCENES += [All, Aqua, Pioneer, Fire]
 
 
 def scene_table(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin.toml")):

@@ -23,6 +23,7 @@ Press `ctrl+g`, then one letter.
 | `l` | **Traffic** | network traffic as cars, in and out |
 | `m` | **Memory** | a box filling with used memory; pages rain in and float out |
 | `n` | **Gauges** | CPU, memory, swap, disk, GPU and temperatures as glyph columns |
+| `d` | **Disk** | each disk a reservoir behind a dam: the water is how full it is, reads and writes pour over the spillway |
 | `h` | **All** | every live scene at once, made for full screen |
 | `f` | **Aqua** | a fish and its anemone, in seven colours (`c`); it darts when the CPU is idle and drifts under load |
 | `t` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |

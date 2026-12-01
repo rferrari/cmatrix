@@ -7,14 +7,14 @@
   [MEMORY]   box fills with RAM used; allocations fall in, frees rise out (space=freeze box)
   [GAUGES]   sysmon bars: cpu mem swap disk gpu temp over rain (r=rain)
   [ALL]      all data scenes stacked, each with own status line
-  [FISH]     a clownfish swimming to its anemone, faster when the CPU is idle (r=rain)
+  [AQUA]     a fish swimming to its anemone, faster when the CPU is idle (c=colour, r=rain)
   [PIONEER]  pioneer-cli's alpine night: a walk up the trail to the lake, faster when the CPU is idle (r=rain)
 
 Everything is drawn with the theme's own characters (katakana for matrix, hex
 for hacker, latin otherwise), and each cell cycles through them like the rain.
 
 Scenes are picked in glitchfall with ctrl+g and a letter, which sends `scene <name>`:
-k cpu, u gpu, l traffic, m memory, n gauges, h all, f fish, i pioneer. Digits never switch scenes.
+k cpu, u gpu, l traffic, m memory, n gauges, h all, f aqua, t pioneer (the mountains). Digits never switch scenes.
 Keys: space freezes (MEMORY freezes box only), r toggles the rain where the status says so.
 
 Canvas protocol (see docs/PLUGINS.md): one `row` line per screen row, then `end`.
@@ -935,17 +935,30 @@ class Gauges:
         return "[GAUGES]  cpu  mem  swap  disk  gpu  temp  [r=rain]"
 
 
-class Fish:
-    """A clownfish swimming to its anemone and back, drawn in the theme's glyphs over dark water.
+class Aqua:
+    """The aquarium: a fish swimming to its anemone and back, drawn in the theme's glyphs over dark water.
+    Each time aqua opens the fish gets a random colour; c cycles them (PALETTES).
     Inspired by bio-informatician's ASCII clownfish, https://github.com/bio-informatician/prompt (our own code).
     Tied to the CPU (adam): the idler the machine, the faster it swims and beats its tail; under load it
     slows to a drift. The rain is on by default, r toggles it. The body's glyphs travel with the fish like scales, the fins
     shimmer, the anemone's tentacles sway, and a few bubbles rise.
     The fish turns by narrowing to a head-on sliver and widening again the other way."""
-    name = "fish"
+    name = "aqua"
+    # Fish colours, by role in color_at's clownfish: O body, o lower body and fins, W bands, r outline, mouth and fin
+    # edges, Y back lit from above. Plugin colour letters (docs/PLUGINS.md); uppercase is bold.
+    PALETTES = [
+        ("clownfish", {"O": "O", "o": "o", "W": "W", "r": "r", "Y": "Y"}),
+        ("blue tang", {"O": "B", "o": "b", "W": "Y", "r": "b", "Y": "C"}),
+        ("lemon", {"O": "Y", "o": "y", "W": "W", "r": "o", "Y": "W"}),
+        ("neon", {"O": "C", "o": "c", "W": "M", "r": "b", "Y": "W"}),
+        ("royal", {"O": "M", "o": "m", "W": "Y", "r": "r", "Y": "W"}),
+        ("emerald", {"O": "G", "o": "g", "W": "Y", "r": "c", "Y": "W"}),
+        ("ghost", {"O": "W", "o": "w", "W": "c", "r": "b", "Y": "W"}),
+    ]
 
     def __init__(self, rows, cols, data):
         self.rows, self.cols, self.data = rows, cols, data
+        self.palette = random.randrange(len(self.PALETTES))  # a new fish colour each time aqua opens (adam)
         self.pace = 1.0  # 1.6 on an idle machine, 0.4 at full CPU, eased
         self.rain = True
         self.tick = 0
@@ -980,6 +993,8 @@ class Fish:
     def key(self, k):
         if k == "r":
             self.rain = not self.rain
+        elif k == "c":
+            self.palette = (self.palette + 1) % len(self.PALETTES)
 
     @property
     def scale(self):
@@ -1041,6 +1056,8 @@ class Fish:
                 color, period, level = self.color_at(s, v, cell, row, half_h >= 3.5)
                 if color is None:
                     continue
+                if not (color == "W" and period == 3):  # the eye's glint stays white
+                    color = self.PALETTES[self.palette][1].get(color, color)
                 lx, ly = int(round((x - cx) * sign)), int(round(y - cy))  # glyphs move with the fish
                 ch = NBSP if color == "k" else GLYPHS.shade(lx + 4099, ly + 997, self.tick, level, period)
                 c.put(y, x, ch, "t" if color == "k" else color)
@@ -1118,7 +1135,7 @@ class Fish:
 
     def status(self):
         mood = "darting" if self.pace > 1.3 else ("swimming" if self.pace > 0.8 else "drifting")
-        return f"[FISH]  cpu {self.data.cpu * 100:.0f}%: {mood}  [r=rain]"
+        return f"[AQUA]  {self.PALETTES[self.palette][0]}  cpu {self.data.cpu * 100:.0f}%: {mood}  [c=colour r=rain]"
 
 
 def _mixf(a, b, t):
@@ -1413,8 +1430,8 @@ class All:
 
 
 SCENES = [CPU, GPU, Traffic, Memory, Gauges]
-All.KINDS = list(SCENES)  # ALL stacks the data scenes, not the fish or the pioneer trek
-SCENES += [All, Fish, Pioneer]
+All.KINDS = list(SCENES)  # ALL stacks the data scenes, not the aquarium or the pioneer trek
+SCENES += [All, Aqua, Pioneer]
 
 
 def main():
@@ -1446,6 +1463,8 @@ def main():
                 elif words[0] == "theme" and len(words) == 2:
                     GLYPHS.set_theme(words[1])
                 elif words[0] == "scene" and len(words) == 2:
+                    if words[1] == "fish":  # the old name
+                        words[1] = "aqua"
                     names = [s.name for s in SCENES]
                     if words[1] in names:
                         # Build it now, so a key in the same read (space) reaches the new scene, and start unfrozen

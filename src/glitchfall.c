@@ -88,6 +88,7 @@ static const cmatrix_theme_t themes[] = {
     {"ghost", "White, subtle", COLOR_WHITE, 0, 0, 0, 0, 20, 35},
     {"fire", "Red, dense", COLOR_RED, 1, 0, 0, 0, 12, 100},
     {"ice", "Blue/white + lambda, sparse", COLOR_BLUE, 0, 0, 0, 1, 16, 50},
+    {"snow", "White crystalline, gentle", COLOR_WHITE, 0, 0, 0, 1, 22, 30},
     /* Keep pulse, cycle and custom last: theme_next() cycles through the rows before them */
     {"pulse", "Follows system load", COLOR_WHITE, 0, 0, 0, 0, 20, 35},
     {"cycle", "New theme after each plugin", COLOR_GREEN, 0, 1, 0, 0, 14, 70},
@@ -155,8 +156,7 @@ int pulse_theme = 0; /* "pulse" theme: look follows system load */
 double theme_density = 1.0; /* Share of columns allowed to start streams */
 int cycle_idx = 0;
 int quitting = 0;
-int max_rows = 0;    /* 0 = full screen (the default); n > 0 = an inline band of n rows in taller terminals */
-int banner_rows = 0; /* Height of the active inline band, 0 when full screen */
+
 int command_key = 7; /* Ctrl+G: prefix for two-key commands */
 int cmd_pending = 0; /* Command key pressed, waiting for the second key */
 time_t cmd_since = 0;
@@ -188,7 +188,6 @@ typedef struct {
     int oldstyle;
     int lock_mode;
     int adaptive;
-    int max_rows;
     int command_key;
     char *message;
     char *theme_name;
@@ -203,8 +202,6 @@ static void setup_interactive(void);
 static void setup_show_reminder(void);
 static void plugin_stop(void);
 static void theme_next(void);
-static void banner_end(void);
-static void banner_repaint(void);
 
 int va_system(char *str, ...) {
 
@@ -226,7 +223,6 @@ void finish(void) {
     refresh();
     resetty();
     endwin();
-    banner_end();
     if (console) {
 #ifdef HAVE_CONSOLECHARS
         va_system("consolechars -d");
@@ -247,7 +243,6 @@ void c_die(char *msg, ...) {
     refresh();
     resetty();
     endwin();
-    banner_end();
 
     if (console) {
 #ifdef HAVE_CONSOLECHARS
@@ -288,7 +283,6 @@ void usage(void) {
     printf(" -t [tty]: Set tty to use\n");
     printf(" --setup: Run interactive setup to configure default settings\n");
     printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
-    printf(" -R, --rows [n]: Draw in an inline band of n rows when the terminal is taller (default 0 = full screen)\n");
 }
 
 void version(void) {
@@ -415,11 +409,6 @@ void resize_screen(void) {
     if (COLS < 10) {
         COLS = 10;
     }
-    if (banner_rows) {
-        /* Inline band: keep its height, follow the terminal's width */
-        if (LINES > max_rows) LINES = max_rows;
-        banner_rows = LINES;
-    }
 
 #ifdef HAVE_RESIZETERM
     resizeterm(LINES, COLS);
@@ -434,7 +423,6 @@ void resize_screen(void) {
     /* Do these because width may have changed... */
     clear();
     refresh();
-    if (banner_rows) banner_repaint();
 }
 
 /* Character range for the active character set */
@@ -590,145 +578,6 @@ static const char *cmdkey_in_use(int k) {
     return NULL;
 }
 
-/* Banner mode: when the terminal is taller than max_rows, glitchfall draws in
- * a band of max_rows lines under the prompt instead of taking over the screen.
- * ncurses renders off-screen (its output goes to /dev/null) and banner_flush()
- * copies changed cells to the terminal, relative to the band's top-left corner
- * saved with DECSC. */
-typedef struct { wchar_t ch; attr_t attr; short pair; } banner_cell_t;
-static banner_cell_t *banner_prev = NULL;
-static int banner_prev_cells = 0;
-#ifdef HAVE_TERMIOS_H
-static struct termios banner_saved_tty;
-#endif
-
-static void banner_out(const char *s, size_t n) {
-    while (n) {
-        ssize_t w = write(STDOUT_FILENO, s, n);
-        if (w <= 0) return;
-        s += w;
-        n -= w;
-    }
-}
-
-/* Forget what's on the terminal so the next flush redraws every cell */
-static void banner_repaint(void) {
-    free(banner_prev);
-    banner_prev_cells = LINES * COLS;
-    banner_prev = nmalloc(banner_prev_cells * sizeof(*banner_prev));
-    for (int i = 0; i < banner_prev_cells; i++) banner_prev[i].ch = (wchar_t) -1;
-}
-
-/* Reserve the band under the cursor, then open ncurses on /dev/null at the band's size */
-static int banner_start(int rows, int cols) {
-#ifdef HAVE_TERMIOS_H
-    char buf[64];
-    FILE *null = fopen("/dev/null", "w");
-    if (!null || tcgetattr(STDIN_FILENO, &banner_saved_tty) != 0) return 0;
-
-    fflush(stdout);
-    for (int i = 0; i < rows; i++) banner_out("\n", 1);
-    banner_out(buf, snprintf(buf, sizeof(buf), "\033[%dA\r\0337\033[?25l", rows));
-
-    snprintf(buf, sizeof(buf), "%d", rows);
-    setenv("LINES", buf, 1);
-    snprintf(buf, sizeof(buf), "%d", cols);
-    setenv("COLUMNS", buf, 1);
-    SCREEN *scr = newterm(NULL, null, stdin);
-    unsetenv("LINES"); /* Don't leak into plugins */
-    unsetenv("COLUMNS");
-    if (!scr) return 0;
-    set_term(scr);
-
-    /* ncurses sets tty modes on its output (/dev/null), so set stdin ourselves */
-    struct termios t = banner_saved_tty;
-    t.c_lflag &= ~(ICANON | ECHO);
-    t.c_iflag &= ~(ICRNL | IXON);
-    t.c_cc[VMIN] = 0;
-    t.c_cc[VTIME] = 0;
-    tcsetattr(STDIN_FILENO, TCSANOW, &t);
-
-    banner_rows = rows;
-    banner_repaint();
-    return 1;
-#else
-    (void) rows; (void) cols;
-    return 0;
-#endif
-}
-
-/* Copy cells that changed since the last flush to the terminal */
-static void banner_flush(void) {
-    static char out[65536];
-    size_t len = 0;
-    int cur_y = -1, cur_x = -1;
-    attr_t cur_attr = (attr_t) -1;
-    short cur_pair = -1;
-
-    if (!banner_rows) return;
-    if (banner_prev_cells != LINES * COLS) banner_repaint();
-    for (int y = 0; y < LINES; y++) {
-        for (int x = 0; x < COLS; x++) {
-            cchar_t cc;
-            wchar_t wch[CCHARW_MAX + 1];
-            attr_t attr;
-            short pair;
-            if (mvwin_wch(stdscr, y, x, &cc) == ERR || getcchar(&cc, wch, &attr, &pair, NULL) == ERR)
-                continue;
-            wchar_t ch = wch[0] ? wch[0] : L' ';
-            attr &= (A_BOLD | A_REVERSE);
-            banner_cell_t *p = &banner_prev[y * COLS + x];
-            if (p->ch == ch && p->attr == attr && p->pair == pair) continue;
-            p->ch = ch;
-            p->attr = attr;
-            p->pair = pair;
-
-            if (len > sizeof(out) - 64) { banner_out(out, len); len = 0; }
-            if (y != cur_y || x != cur_x) {
-                len += snprintf(out + len, sizeof(out) - len, "\0338");
-                if (y) len += snprintf(out + len, sizeof(out) - len, "\033[%dB", y);
-                if (x) len += snprintf(out + len, sizeof(out) - len, "\033[%dC", x);
-            }
-            if (attr != cur_attr || pair != cur_pair) {
-                short fg = -1, bg = -1;
-                if (pair > 0) pair_content(pair, &fg, &bg);
-                len += snprintf(out + len, sizeof(out) - len, "\033[0%s%s",
-                                attr & A_BOLD ? ";1" : "", attr & A_REVERSE ? ";7" : "");
-                if (fg >= 8) len += snprintf(out + len, sizeof(out) - len, ";38;5;%d", fg); /* Orange */
-                else if (fg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 30 + fg);
-                if (bg >= 8) len += snprintf(out + len, sizeof(out) - len, ";48;5;%d", bg);
-                else if (bg >= 0) len += snprintf(out + len, sizeof(out) - len, ";%d", 40 + bg);
-                out[len++] = 'm';
-                cur_attr = attr;
-                cur_pair = pair;
-            }
-            char mb[MB_LEN_MAX];
-            mbstate_t st;
-            memset(&st, 0, sizeof(st));
-            size_t n = wcrtomb(mb, ch, &st);
-            if (n == (size_t) -1) { mb[0] = '?'; n = 1; }
-            memcpy(out + len, mb, n);
-            len += n;
-            cur_y = y;
-            cur_x = x + 1;
-        }
-    }
-    if (len) {
-        len += snprintf(out + len, sizeof(out) - len, "\033[0m");
-        banner_out(out, len);
-    }
-}
-
-/* Clear the band and give the terminal back; the prompt continues at the band's top */
-static void banner_end(void) {
-    if (!banner_rows) return;
-    banner_rows = 0;
-    banner_out("\033[0m\0338\033[J\033[?25h", strlen("\033[0m\0338\033[J\033[?25h"));
-#ifdef HAVE_TERMIOS_H
-    tcsetattr(STDIN_FILENO, TCSANOW, &banner_saved_tty);
-#endif
-}
-
 /* Minimal TOML parser for config */
 typedef enum { TOML_STR, TOML_INT, TOML_BOOL } toml_type_t;
 typedef struct { toml_type_t type; char *s; long i; int b; } toml_val_t;
@@ -862,7 +711,7 @@ static int config_load(cmatrix_config_t *config) {
             else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
             else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
             else if (strcmp(key, "adaptive") == 0) config->adaptive = atoi(value);
-            else if (strcmp(key, "max_rows") == 0) config->max_rows = atoi(value);
+    
             else if (strcmp(key, "command_key") == 0 && cmdkey_parse(value) >= 0) config->command_key = cmdkey_parse(value);
             else if (strcmp(key, "message") == 0) {
                 if (config->message) free(config->message);
@@ -893,7 +742,6 @@ static int config_load(cmatrix_config_t *config) {
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
     config->adaptive = toml_get_int(toml, "adaptive", 1);
-    config->max_rows = toml_get_int(toml, "max_rows", 0);
     int ck = cmdkey_parse(toml_get_str(toml, "command_key", "ctrl+g"));
     config->command_key = ck >= 0 ? ck : 7;
     const char *msg = toml_get_str(toml, "message", NULL);
@@ -931,7 +779,6 @@ static int config_save(const cmatrix_config_t *config) {
     toml_write_int(f, "oldstyle", config->oldstyle);
     toml_write_int(f, "lock_mode", config->lock_mode);
     toml_write_int(f, "adaptive", config->adaptive);
-    toml_write_int(f, "max_rows", config->max_rows);
     char kname[16];
     toml_write_str(f, "command_key", cmdkey_name(config->command_key, kname, sizeof(kname)));
     if (config->message) toml_write_str(f, "message", config->message);
@@ -979,7 +826,6 @@ static void config_apply(cmatrix_config_t *config) {
     if (config->oldstyle >= 0) oldstyle = config->oldstyle;
     if (config->lock_mode >= 0) lock = config->lock_mode;
     if (config->adaptive >= 0) adaptive = config->adaptive;
-    if (config->max_rows >= 0) max_rows = config->max_rows;
     if (config->command_key > 0) command_key = config->command_key;
     if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
 }
@@ -1062,7 +908,6 @@ static void setup_command_key(cmatrix_config_t *config) {
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
-    config.max_rows = 0;
     config.command_key = 7;
     setup_sane_tty();
     config_load(&config);
@@ -1243,8 +1088,8 @@ static void rain_anim_trigger(const char *buf) {
         word[i] = tolower(buf[i]);
     word[i] = '\0';
 
-    if (strcmp(word, "fish") == 0) {
-        rainctl_scene("fish");
+    if (strcmp(word, "aqua") == 0 || strcmp(word, "fish") == 0) {
+        rainctl_scene("aqua");
         return;
     } else if (strcmp(word, "pioneer") == 0) {
         rainctl_scene("pioneer");
@@ -1422,7 +1267,6 @@ static void plugin_start(int idx) {
 static void config_reload(int quiet) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
-    config.max_rows = 0;
     config.command_key = command_key;
     if (config_load(&config)) {
         config_apply(&config);
@@ -1482,7 +1326,7 @@ static void plugin_send_key(int k) {
     else if (k > ' ' && k < 127) plugin_send("key %c\n", k);
 }
 
-/* ctrl+g h/k/u/l/m/n/f/i (and typing fish or pioneer): open rainctl if it isn't running, then show one of its scenes */
+/* ctrl+g h/k/u/l/m/n/f/t (and typing aqua, fish or pioneer): open rainctl if it isn't running, then show one of its scenes */
 static void rainctl_scene(const char *scene) {
     for (int i = 0; i < num_plugins; i++)
         if (strcmp(plugins[i].name, "rainctl") == 0) {
@@ -1534,17 +1378,17 @@ static void plugin_send_key(int k) { (void) k; }
 static void rainctl_scene(const char *scene) { (void) scene; flash_msg("plugins need a POSIX system"); }
 #endif
 
-/* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. fish opens the fish;
+/* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. aqua (or fish) opens the aquarium;
  * pioneer opens the pioneer trek; stop, start, rain and clear close the plugin, back to the rain (adam: typing them in a scene did nothing). */
 static void plugin_word(const char *buf) {
-    static const char *const words[] = {"fish", "stop", "start", "rain", "clear", "pioneer"};
+    static const char *const words[] = {"aqua", "stop", "start", "rain", "clear", "pioneer", "fish"};
     size_t n = strlen(buf);
     for (size_t w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
         size_t k = strlen(words[w]), i;
         if (n < k) continue;
         for (i = 0; i < k && tolower((unsigned char) buf[n - k + i]) == words[w][i]; i++) {}
         if (i < k) continue;
-        if (w == 0) rainctl_scene("fish");
+        if (w == 0 || w == 6) rainctl_scene("aqua");
         else if (w == 5) rainctl_scene("pioneer");
         else {
             plugin_stop();
@@ -1736,6 +1580,17 @@ static void theme_next(void) {
     flash_msg(text);
 }
 
+/* Previous theme */
+static void theme_prev(void) {
+    int presets = NUM_THEMES - 3;
+    char text[48];
+
+    cycle_idx = (cycle_idx - 1 + presets) % presets;
+    theme_apply(cycle_idx, 1);
+    snprintf(text, sizeof(text), "theme: %s", themes[cycle_idx].name);
+    flash_msg(text);
+}
+
 /* pulse theme: pick a look from system load, called after each load sample.
  * A new band must hold for 3 samples (about 3 s) before the look changes. */
 static void pulse_update(void) {
@@ -1770,8 +1625,8 @@ static int command_help(const char **lines, char store[][64], int max) {
         " glitchfall: the command key, then",
         "",
         " scenes   k cpu  u gpu  l traffic  m memory",
-        "          n gauges  h all  f fish  i pioneer",
-        " rain     1 theme  2 speed  3 density  4 adaptive",
+        "          n gauges  h all  f aqua  t mountains",
+        " rain     1 prev  2 next  3 density  4 adaptive",
     };
     int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
     int n = 0;
@@ -1806,7 +1661,7 @@ static int command_help(const char **lines, char store[][64], int max) {
             n++;
         }
     if (roomy && n < max) lines[n++] = "";
-    if (n < max) lines[n++] = " ? help  5 reload  q quit  Esc back";
+    if (n < max) lines[n++] = " ? help  R reload  q quit  g/Esc back";
     return n;
 }
 
@@ -1862,13 +1717,14 @@ static void command_run(int k) {
             finish();
         return;
     case 27:
+    case 'g': /* ctrl+g g: back to the rain, like Esc (adam) */
         plugin_stop();
         return;
     case '1':
-        theme_next();
+        theme_prev();
         return;
     case '2':
-        speed_next();
+        theme_next();
         return;
     case '3':
         density_next();
@@ -1877,9 +1733,14 @@ static void command_run(int k) {
         adaptive = !adaptive;
         flash_msg(adaptive ? "adaptive: on" : "adaptive: off");
         return;
-    case '5':
-    case 'R': /* Shift+R, the old reload key */
+    case 'R':
         config_reload(0);
+        return;
+    case '5':
+        config_reload(0);
+        return;
+    case 'v':
+        speed_next();
         return;
     case '6': case '7': case '8': case '9': case '0': {
         int slot = k == '0' ? 4 : k - '6'; /* Plugins 1-5 in the list */
@@ -1894,8 +1755,8 @@ static void command_run(int k) {
     case 'm': rainctl_scene("memory"); return;
     case 'n': rainctl_scene("gauges"); return;
     case 'h': rainctl_scene("all"); return;
-    case 'f': rainctl_scene("fish"); return;
-    case 'i': rainctl_scene("pioneer"); return;
+    case 'f': rainctl_scene("aqua"); return;
+    case 't': rainctl_scene("pioneer"); return; /* t: the mountains (adam) */
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {
@@ -2041,7 +1902,6 @@ int main(int argc, char *argv[]) {
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
     saved_config.adaptive = 1;
-    saved_config.max_rows = 0;
     saved_config.command_key = 7;
     config_migrate_from_cmatrix();
     config_load(&saved_config);
@@ -2053,7 +1913,6 @@ int main(int argc, char *argv[]) {
     static struct option long_options[] = {
         {"setup", no_argument, 0, 'S'},
         {"plugin", required_argument, 0, 'P'},
-        {"rows", required_argument, 0, 'R'},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'V'},
         {0, 0, 0, 0}
@@ -2062,16 +1921,13 @@ int main(int argc, char *argv[]) {
     int option_index = 0;
     /* Many thanks to morph- (morph@jmss.com) for this getopt patch */
     opterr = 0;
-    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:SP:R:", long_options, &option_index)) != EOF) {
+    while ((optchr = getopt_long(argc, argv, "aAbBcfhlLnrosmxkVM:u:C:t:SP:", long_options, &option_index)) != EOF) {
         switch (optchr) {
         case 'S':
             do_setup = 1;
             break;
         case 'P':
             start_plugin = optarg;
-            break;
-        case 'R':
-            max_rows = atoi(optarg);
             break;
         case 's':
             screensaver = 1;
@@ -2212,15 +2068,7 @@ int main(int argc, char *argv[]) {
             exit(EXIT_FAILURE);
         set_term(ttyscr);
     } else {
-        int rows = 0, cols = 0;
-#ifdef TIOCGWINSZ
-        struct winsize ws;
-        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) { rows = ws.ws_row; cols = ws.ws_col; }
-#endif
-        if (max_rows > 0 && max_rows < 5) max_rows = 5;
-        if (!(max_rows > 0 && rows > max_rows && !console && !xwindow
-              && isatty(STDIN_FILENO) && banner_start(max_rows, cols)))
-            initscr();
+        initscr();
     }
     savetty();
     nonl();
@@ -2752,7 +2600,6 @@ if (console) {
 frame_done:
         command_draw();
         if (load_sample() && pulse_theme) pulse_update();
-        banner_flush();
         int delay = update * 10;
         if (load_cpu_factor() > 1.0)
             delay = (int) ((delay < 10 ? 10 : delay) * load_cpu_factor());

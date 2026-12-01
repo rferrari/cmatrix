@@ -76,7 +76,7 @@ Send the whole frame each time. A row is cut off at 4096 bytes, so send a colour
 | `scene <name>` | rainctl only: `ctrl+g` and a scene letter picked this scene. Other plugins never get it. |
 | `quit` | The plugin is closing. Exit now. |
 
-While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key. Arrow keys arrive as letters: up `j`, down `k`, left `h`, right `l` (j up, like herdr). Typing `stop`, `start`, `rain` or `clear` and Enter closes the plugin; `fish` switches to rainctl's fish and `pioneer` to its pioneer trek.
+While a plugin is open it gets every key except Esc (closes it), `q` and Enter (quit glitchfall) and the command key. Arrow keys arrive as letters: up `j`, down `k`, left `h`, right `l` (j up, like herdr). Typing `stop`, `start`, `rain` or `clear` and Enter closes the plugin; `aqua` (or `fish`) switches to rainctl's aquarium and `pioneer` to its pioneer trek.
 
 After `quit`, glitchfall closes the pipes and sends `SIGTERM`, then `SIGKILL` if the plugin is still running 200 ms later. Reading stdin is optional.
 

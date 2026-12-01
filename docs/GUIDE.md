@@ -31,21 +31,21 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `?` | Help |
 | `/` | Plugin list |
 | `q` | Quit |
-| `Esc` | Cancel, or close the open scene or plugin |
+| `Esc` or `g` | Cancel, or close the open scene or plugin: back to the rain |
 | `1` `2` `3` `4` | Next theme, speed, density; adaptive mode on/off |
 | `5` or `R` | Reload the config |
 | `6`–`0` | Open plugins 1–5 of the list |
 | `k` `u` `l` `m` `n` | Scenes: CPU, GPU, traffic, memory, gauges |
 | `h` | All the data scenes, stacked |
-| `f` | The fish |
-| `i` | The pioneer trek |
+| `f` | Aqua, the fish |
+| `t` | The pioneer trek (the mountains) |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |
 
 Only these letters switch scenes; the digits never do. Pick another command key in `--setup` by pressing it. Setup refuses
 keys your terminal or glitchfall already use and says what each one does.
 
 **Typing.** Type a word and it lights up on a small keyboard on screen. Press Enter:
-- `fish` opens the fish and `pioneer` the pioneer trek, from the rain or from another scene;
+- `aqua` (or `fish`) opens the aquarium and `pioneer` the pioneer trek, from the rain or from another scene;
 - `wave` and `enter` play a rain animation, and any other word plays a random one;
 - `stop`, `start` and `rain` go back to plain rain, closing any open scene, and `clear` also clears the screen.
 
@@ -64,7 +64,7 @@ cycling like the rain. They come from the rainctl plugin and read live data.
   freezes the box.
 - **GAUGES** (`n`): the system monitor's bars (CPU, memory, swap, disk, GPU, temperatures) as glyph columns.
 - **ALL** (`h`): every data scene stacked. It's made for full screen.
-- **FISH** (`f`): inspired by [prompt](https://github.com/bio-informatician/prompt), bio-informatician's ASCII
+- **AQUA** (`f`): inspired by [prompt](https://github.com/bio-informatician/prompt), bio-informatician's ASCII
   clownfish. A clownfish swims to its anemone and back over dark water. Heavy glyphs fill its body and light ones
   its see-through fins, so it has volume. It follows the CPU: the idler the machine, the faster it swims; under load it
   drifts. It turns by narrowing head-on, the tentacles sway and bubbles rise. Rain is on by default; `r` toggles it.
@@ -95,10 +95,6 @@ memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive
 
 `~/.config/glitchfall/glitchfall.toml`, under `[general]`. The command line overrides it.
 
-- `max_rows`: 0 (the default) is full screen, and the rain follows the window as you resize it. A number above 0 draws a
-  band of that many rows at the top instead, when the terminal is taller: your prompt and scrollback move up, out of the
-  way, and quitting clears the band. `-R` sets
-  it for one run.
 - `command_key`, for example `"ctrl+g"`.
 - `theme`, plus speed, density and colour for `custom`.
 
@@ -133,7 +129,6 @@ glitchfall -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup
  -C color  rain colour (default green)
  -M message  a message in the middle of the screen
  -P, --plugin name  start with a plugin open
- -R, --rows n  band height (default 0 = full screen)
  --setup  interactive setup     -h  help     -V  version
 ```
 

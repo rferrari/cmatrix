@@ -10,7 +10,7 @@ numbered, with who proposed it and when.
    Open: does it fit the rain's look? Does the inline band have enough rows for it?
 
 2. **Pioneer: the trek follows the machine** (adam, 2026-11-30)
-   Today only the walking speed follows the CPU, like the fish. The scene could carry more of the machine: snow
+   Today only the walking speed follows the CPU, like the aquarium. The scene could carry more of the machine: snow
    for memory pressure, the lake's ripples for network traffic, stars for idle cores.
    Open: which signals read at a glance without a legend?
 

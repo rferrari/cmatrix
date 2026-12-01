@@ -14,7 +14,7 @@ make start                     # build and run ./glitchfall
 
 ## Plugins: creating or editing one
 
-Plugins are programs under `plugins/<name>/` (bundled) or `~/.config/glitchfall/plugins/<name>/` (user; **wins over a bundled one with the same name**). glitchfall opens one with `ctrl+g`, then the plugin's key: `p` props, `j` sysmon, `k` rainctl. Plugin keys go on the right hand (`y u i o h l n m , . [ ]` are free); `?`, `/`, `q`, `R` and digits belong to glitchfall.
+Plugins are programs under `plugins/<name>/` (bundled) or `~/.config/glitchfall/plugins/<name>/` (user; **wins over a bundled one with the same name**). glitchfall opens one with `ctrl+g`, then the plugin's key: `p` props, `j` sysmon, `k` rainctl. Free plugin keys: `o , . [ ]` (`y` is the template's). `?`, `/`, `q`, `R`, digits and the scene letters `h u l m n f i` belong to glitchfall; `src/glitchfall.c`'s `plugin_scan()` reserved string is the truth.
 
 Full how-to: `.agents/skills/glitchfall-plugin/SKILL.md`. Protocol reference: `docs/PLUGINS.md`. Short version:
 
@@ -26,4 +26,16 @@ Full how-to: `.agents/skills/glitchfall-plugin/SKILL.md`. Protocol reference: `d
 4. Test by piping `key`/`quit` into `run` with `GLITCHFALL_ROWS=10` (see the skill), then `make start`.
 5. New plugins and `plugin.toml` changes need a glitchfall restart.
 
-rainctl scenes are classes in `SCENES` (city, highway, memory, gauges); the skill explains how to add one.
+rainctl scenes are classes in `SCENES` in `plugins/rainctl/run`: cpu, gpu, traffic, memory, gauges, all, aqua, pioneer. The skill explains how to add one.
+
+## For agents: a new scene is a class, not a new program
+
+- Start your session **in this folder** (`cd ~/projects/cmatrix`), so this file is read and `make` works.
+- A new animated scene (a city walk, a forest, a dashboard) is a **class in `plugins/rainctl/run`**, added to `SCENES`.
+  Read `class Pioneer` (3D: pixel grid, depth, projection) and `class Aqua` (CPU-driven pace) first and copy their shape:
+  `__init__(rows, cols, data)`, `key(k)`, `step()`, `draw(c)`, `status()`.
+- Never write a standalone curses program or a single file under `plugins/`: a plugin is a folder with `run` and
+  `plugin.toml`, and scenes draw only through `Canvas` (`c.put`, `c.glyph`, `GLYPHS.shade`). No emoji: glyphs only.
+- Wiring a scene to a key: commit `a408f2e` (the Pioneer scene) shows every file to change.
+- Make the change with your edit tools, then test it headless (the skill's "Testing without glitchfall"). Don't reply
+  with code for adam to paste.

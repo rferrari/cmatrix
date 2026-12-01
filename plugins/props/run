@@ -31,7 +31,7 @@ HEX = "0123456789ABCDEF"
 COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 CHARSETS = ["latin", "katakana", "hex"]
 # Preset looks, copied from themes[] in src/glitchfall.c (keep in sync):
-# name: (color, bold, classic, rainbow, lambda, update_delay)
+# name: (color, bold, classic, lambda, update_delay)
 PRESETS = {
     "matrix": (2, 0, 1, 0, 0, 14),
     "hacker": (2, 1, 2, 0, 0, 12),
@@ -44,7 +44,7 @@ PRESETS = {
     "cycle": (2, 0, 1, 0, 0, 14),
 }
 THEMES = list(PRESETS) + ["custom"]
-LOOK = ("color", "bold", "classic", "rainbow", "lambda", "update_delay")
+LOOK = ("color", "bold", "classic", "lambda")
 
 
 class Setting:
@@ -77,14 +77,11 @@ class Setting:
 ONOFF = [(0, "off"), (1, "on")]
 SETTINGS = [
     Setting("theme", "theme", choices=[(t, t) for t in THEMES]),
-    Setting("update_delay", "speed", lo=4, hi=40, step=2, look=True, note="x10 ms, lower is faster"),
     Setting("color", "color", choices=list(enumerate(COLORS)), look=True),
     Setting("classic", "characters", choices=list(enumerate(CHARSETS)), look=True),
     Setting("bold", "bold", choices=[(0, "off"), (1, "some"), (2, "all")], look=True),
-    Setting("rainbow", "rainbow", choices=ONOFF, look=True),
     Setting("lambda", "lambda", choices=ONOFF, look=True),
     Setting("adaptive", "adaptive", choices=ONOFF, note="slow down under load"),
-    Setting("max_rows", "band rows", lo=0, hi=60, step=2, note="restart to apply; 0 = full screen (default)"),
     Setting("command_key", "command key", note="change it in --setup"),
 ]
 
@@ -291,8 +288,6 @@ class Props:
             self.cfg.set("theme", "custom")
             self.say(f"theme is now custom (started from {theme})")
         self.cfg.set(s.key, s.change(self.value(s), d))
-        if s.key == "max_rows":
-            self.say("band rows apply on the next start")
         self.changed()
 
     def key(self, k):

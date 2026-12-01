@@ -84,7 +84,7 @@ Don't draw with box-drawing or ASCII lines. Draw with the theme's own characters
 
 ## Adding a scene to rainctl
 
-`plugins/rainctl/run` has `SCENES = [City, Highway, Memory, Gauges]`, picked with keys 1-N, n/tab, space freezes. A scene is a class with `name`, `__init__(rows, cols, data)`, `step()` (advance one frame), `draw(canvas)`, `status()` (top-left text). `data` is the shared `Sampler` (CPU per core, network rates, `/proc/meminfo`, page alloc/free rates), resampled once a second. Append the class to `SCENES`; the key hint updates itself. Update the docstring at the top of the file and the rainctl line in `README.md`.
+`plugins/rainctl/run` has `SCENES = [CPU, GPU, Traffic, Memory, Gauges, All, Aqua, Pioneer]`. glitchfall opens one with `ctrl+g` and a letter, which sends `scene <name>`; digits never switch scenes; space freezes. A scene is a class with `name`, `__init__(rows, cols, data)`, `step()` (advance one frame), `draw(canvas)`, `status()` (top-left text). `data` is the shared `Sampler` (CPU per core, network rates, `/proc/meminfo`, page alloc/free rates), resampled once a second. Append the class to `SCENES`; the key hint updates itself. Update the docstring at the top of the file and the rainctl line in `README.md`.
 
 ## Testing without glitchfall
 
@@ -92,7 +92,7 @@ Pipe stdin, capture stdout, then strip colour codes to see the frame:
 
 ```sh
 cd plugins/rainctl
-(echo "key 3"; sleep 3; echo quit) | GLITCHFALL_ROWS=10 GLITCHFALL_COLS=100 GLITCHFALL_THEME=matrix ./run > /tmp/out.txt
+(echo "scene pioneer"; sleep 3; echo quit) | GLITCHFALL_ROWS=10 GLITCHFALL_COLS=100 GLITCHFALL_THEME=matrix ./run > /tmp/out.txt
 echo "frames: $(grep -c '^end' /tmp/out.txt)"
 awk '/^title/{b=""} /^row /{sub(/^row /,""); b=b $0 "\n"} END{printf "%s", b}' /tmp/out.txt \
   | sed -E 's/\^\^/@C@/g; s/\^[a-zA-Z]//g; s/@C@/^/g; s/\xc2\xa0/./g'

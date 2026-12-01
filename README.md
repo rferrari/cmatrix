@@ -24,18 +24,18 @@ Press `ctrl+g`, then one letter.
 | `m` | **Memory** | a box filling with used memory; pages rain in and float out |
 | `n` | **Gauges** | CPU, memory, swap, disk, GPU and temperatures as glyph columns |
 | `h` | **All** | every live scene at once, made for full screen |
-| `f` | **Fish** | a clownfish and its anemone; it darts when the CPU is idle and drifts under load |
-| `i` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
+| `f` | **Aqua** | a fish and its anemone, in seven colours (`c`); it darts when the CPU is idle and drifts under load |
+| `t` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
 
 | In a small window | | |
 |---|---|---|
 | ![The rain in a small window](docs/img/band-rain.png) | ![CPU skyline: one building per core, lit windows = load](docs/img/band-cpu.png) | ![A clownfish and its anemone, in a small window](docs/img/band-fish.png) |
-| The rain | CPU skyline | The fish |
+| The rain | CPU skyline | Aqua |
 
 | Full screen (`make full`) | | |
 |---|---|---|
 | ![The fish scene, full screen](docs/img/full-fish.png) | ![GAUGES: system bars as glyph columns, full screen](docs/img/full-gauges.png) | ![PIONEER: the alpine trek](docs/img/demo-pioneer.gif) |
-| The fish | Gauges | Pioneer |
+| Aqua | Gauges | Pioneer |
 
 ## Why you'll keep it open
 
@@ -50,7 +50,7 @@ Press `ctrl+g`, then one letter.
   sparse, slow `ice` when the machine is overloaded.
 - **Ten themes.** `matrix` katakana, `hacker` hex, `neon`, `retro`, `ghost`, `fire`, `ice`, `pulse`, `cycle`, or
   your own.
-- **Type to it.** Type `fish`, `pioneer`, `wave` or `clear` and press Enter.
+- **Type to it.** Type `aqua`, `pioneer`, `wave` or `clear` and press Enter.
 - **Plugins in any language.** A plugin is a small program that prints lines; glitchfall draws them in the rain. Start
   from `plugins/_template`.
 

@@ -91,8 +91,8 @@ class Aqua:
 
     def swim_school(self):
         """One fish per process over SCHOOL_MIN. Each grows with its CPU use (adam: fish grow with the CPU), easing over
-        about two seconds: 3 columns at 10% of a core, 15 past 100%, three rows tall from 8 columns. A process that calms
-        down shrinks away before it leaves."""
+        about two seconds: one column per 5% of a core (5 at 10%, 16 at 65%, 24 past 100%), three rows tall from 8
+        columns and five from 16. A process that calms down shrinks away before it leaves."""
         busy = {pid: (pct, name) for pct, name, pid in self.data.procs if pct > self.SCHOOL_MIN}
         top_water, low_water = 2, max(3, self.bed - 2)
         for pid, (pct, name) in list(busy.items())[:6]:
@@ -102,7 +102,7 @@ class Aqua:
                 f = self.school[pid] = {"x": rng.uniform(0, self.cols), "y": rng.uniform(top_water, low_water),
                                         "dir": rng.choice((-1, 1)), "color": self.SCHOOL_COLORS[pid % 6], "name": name,
                                         "grow": 1.0}
-            f["target"] = 3 + min(12, round(math.sqrt(pct) * 1.2))
+            f["target"] = 3 + min(21, round(pct * 0.2))  # 1 column per 5% of a core: 44% -> 12, 65% -> 16, 100% -> 23
             f["speed"] = 0.4 + min(1.2, pct / 100)
             f["pct"] = pct
         for pid, f in list(self.school.items()):
@@ -114,7 +114,7 @@ class Aqua:
                 continue
             f["size"] = max(2, int(round(f["grow"])))
             f["x"] += f["dir"] * f["speed"]
-            f["y"] = min(max(2.0, f["y"] + 0.15 * math.sin(self.tick * 0.07 + f["x"] * 0.05)), max(3.0, self.bed - 2.0))
+            f["y"] = min(max(3.0, f["y"] + 0.15 * math.sin(self.tick * 0.07 + f["x"] * 0.05)), max(4.0, self.bed - 3.0))
             if f["x"] < -f["size"] or f["x"] > self.cols + f["size"]:
                 f["dir"] = -f["dir"]
 
@@ -129,6 +129,9 @@ class Aqua:
                 if n >= 8 and 2 <= k <= n - 3:  # a big fish has a back and a belly: lighter glyphs above and below
                     c.put(y - 1, x0 + i, GLYPHS.shade(x0 + i, y - 1, self.tick, 1, 4), f["color"])
                     c.put(y + 1, x0 + i, GLYPHS.shade(x0 + i, y + 1, self.tick, 1, 4), f["color"])
+                if n >= 16 and 4 <= k <= n - 5:  # a very busy one is taller still
+                    c.put(y - 2, x0 + i, GLYPHS.shade(x0 + i, y - 2, self.tick, 0, 4), f["color"])
+                    c.put(y + 2, x0 + i, GLYPHS.shade(x0 + i, y + 2, self.tick, 0, 4), f["color"])
 
     def step(self):
         self.tick += 1

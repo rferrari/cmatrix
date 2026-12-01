@@ -90,22 +90,29 @@ class Aqua:
     SCHOOL_COLORS = "CYGMBW"
 
     def swim_school(self):
-        """One small fish per process over SCHOOL_MIN, longer the busier it is; they come and go with the load"""
+        """One fish per process over SCHOOL_MIN. Each grows with its CPU use (adam: fish grow with the CPU), easing over
+        about two seconds: 3 columns at 10% of a core, 15 past 100%, three rows tall from 8 columns. A process that calms
+        down shrinks away before it leaves."""
         busy = {pid: (pct, name) for pct, name, pid in self.data.procs if pct > self.SCHOOL_MIN}
-        for pid in list(self.school):
-            if pid not in busy:
-                del self.school[pid]
         top_water, low_water = 2, max(3, self.bed - 2)
         for pid, (pct, name) in list(busy.items())[:6]:
             f = self.school.get(pid)
             if f is None:
                 rng = random.Random(pid)
                 f = self.school[pid] = {"x": rng.uniform(0, self.cols), "y": rng.uniform(top_water, low_water),
-                                        "dir": rng.choice((-1, 1)), "color": self.SCHOOL_COLORS[pid % 6], "name": name}
-            f["size"] = 3 + min(6, int(pct / 25))
+                                        "dir": rng.choice((-1, 1)), "color": self.SCHOOL_COLORS[pid % 6], "name": name,
+                                        "grow": 1.0}
+            f["target"] = 3 + min(12, round(math.sqrt(pct) * 1.2))
             f["speed"] = 0.4 + min(1.2, pct / 100)
             f["pct"] = pct
-        for f in self.school.values():
+        for pid, f in list(self.school.items()):
+            if pid not in busy:
+                f["target"], f["pct"] = 0, 0.0  # calmed down: shrink, then leave
+            f["grow"] += (f["target"] - f["grow"]) * 0.12
+            if f["target"] == 0 and f["grow"] < 1.5:
+                del self.school[pid]
+                continue
+            f["size"] = max(2, int(round(f["grow"])))
             f["x"] += f["dir"] * f["speed"]
             f["y"] = min(max(2.0, f["y"] + 0.15 * math.sin(self.tick * 0.07 + f["x"] * 0.05)), max(3.0, self.bed - 2.0))
             if f["x"] < -f["size"] or f["x"] > self.cols + f["size"]:
@@ -119,6 +126,9 @@ class Aqua:
                 ch = "}" if k == 0 else (">" if k == n - 1 else None) if f["dir"] > 0 else \
                     ("{" if k == 0 else ("<" if k == n - 1 else None))
                 c.put(y, x0 + i, ch or GLYPHS.shade(x0 + i, y, self.tick, 2, 4), f["color"])
+                if n >= 8 and 2 <= k <= n - 3:  # a big fish has a back and a belly: lighter glyphs above and below
+                    c.put(y - 1, x0 + i, GLYPHS.shade(x0 + i, y - 1, self.tick, 1, 4), f["color"])
+                    c.put(y + 1, x0 + i, GLYPHS.shade(x0 + i, y + 1, self.tick, 1, 4), f["color"])
 
     def step(self):
         self.tick += 1

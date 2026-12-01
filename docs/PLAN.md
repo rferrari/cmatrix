@@ -1,6 +1,6 @@
 # Plan: architecture and monitoring
 
-Written 2026-12-01 for vaipraonde. Nothing here is built yet. Each step is small enough to review on its own, and no
+Written 2026-12-01 for vaipraonde. **Done 2026-12-01: every step is built and committed locally (see Status at the end).** Each step is small enough to review on its own, and no
 step starts before the one above it is done and checked.
 
 ## Why
@@ -134,3 +134,28 @@ Where the code is today (measured):
 - A new key is checked against the keys in use (`k u l m n h f t g v R q`, plugin keys `p j k y`) before it's chosen.
 - Docs, man page, help screen and the plugin skill change in the same commit as the code.
 - Commits stay local until vaipraonde says push.
+
+## Status (2026-12-01)
+
+All steps done, each its own local commit (not pushed). `make check` passes after every one.
+
+| Step | Commit | Result |
+|---|---|---|
+| A1 smoke test | b35c08f | `make check`: plugins compile, `--help`, every scene opens and draws, temporary HOME |
+| A1b leftovers | cd64546 | reserved plugin keys follow the new command keys; key docs; CLAUDE.md |
+| A2 scenes and keys | f99dea7 | `[scenes]` in `plugins/rainctl/plugin.toml`; `glitchfall --scenes`; docs checked |
+| A3 themes | d2d6fd2 | props reads `glitchfall --themes`; the lambda/rainbow bug is gone; speed and rainbow back |
+| B1 sampler | d5b073d | battery, temps, disks, disk I/O, processes; CPU names the top process over 10% (adam) |
+| B2 alerts | 8046b43 | red rain and a line for memory, disk, heat, battery; `--alerts`; on by default |
+| A4 one file per scene | 5379d04 | `plugins/rainctl/scenes/*.py`, `rainlib/`; `run` 1,662 -> 158 lines |
+| B3 disk | f2bd432 | `ctrl+g d`, a reservoir per disk |
+| B4 fire | ba2cc8b | `ctrl+g b`, the battery's campfire, sparks for heat |
+| B5 school | a085394 | busy processes swim in aqua |
+| B6 agents | 6dd6d82 | `ctrl+g a`, one figure per coding agent |
+| A5 split the C file | 5e83060, 9362ec9 | 7 files plus `glitchfall.h`; `main` 108 lines; largest file 679 lines (config.c) |
+| A6 one build system | 3040879 | CMake removed; CI runs `make check` |
+| B7 transitions | d1a990b | the rain washes one scene into the next |
+
+Decisions taken while building (vaipraonde can reverse any): CMake removed (nothing here used it); alerts on by
+default with the thresholds above; agents got its own scene. A5 also added `alerts.c`, which the plan didn't list.
+The `config.c` file is 679 lines, under the 800 the plan set.

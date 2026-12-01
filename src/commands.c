@@ -326,3 +326,130 @@ void command_draw(void) {
         }
     }
 }
+
+/* One key from the main loop: the screensaver, the plugin list, the command key and its second key, Esc and the
+ * arrows, keys for an open plugin, Enter after a typed word, the keypad overlay, and the rain's own single keys. */
+void handle_key(int keypress) {
+        if (screensaver == 1) {
+    #ifdef USE_TIOCSTI
+            char *str = malloc(0);
+            size_t str_len = 0;
+            do {
+                str = realloc(str, str_len + 1);
+                str[str_len++] = keypress;
+            } while ((keypress = wgetch(stdscr)) != ERR);
+            size_t i;
+            for (i = 0; i < str_len; i++)
+                ioctl(STDIN_FILENO, TIOCSTI, (char*)(str + i));
+            free(str);
+    #endif
+            finish();
+        } else if (picker_open) {
+            picker_key(keypress);
+        } else if (cmd_pending) {
+            cmd_pending = 0;
+            command_run(keypress);
+        } else if (keypress == 27) {
+            int arrow = esc_sequence();
+            if (arrow > 0 && pl.idx >= 0) plugin_send_key(arrow); /* arrows move in plugins, like h j k l */
+            else if (arrow == 0) plugin_stop(); /* Esc: back to the rain */
+        } else if (keypress == command_key) {
+            cmd_pending = 1;
+            cmd_since = time(NULL);
+        } else if (pl.idx >= 0 && keypress != 'q' && keypress != '\r' && keypress != '\n') {
+            plugin_send_key(keypress); /* The plugin owns the keys, except quit */
+            if (keypress > ' ' && keypress < 127) { /* ...and remembers them quietly, for plugin_word() on Enter */
+                if (keypad_len == (int) sizeof(keypad_buf) - 1) memmove(keypad_buf, keypad_buf + 1, keypad_len--);
+                keypad_buf[keypad_len++] = keypress;
+                keypad_buf[keypad_len] = '\0';
+            }
+        } else if (keypress == '\r' || keypress == '\n') {
+            /* Enter: trigger rain animation based on typed keyword */
+            if (pl.idx >= 0) plugin_word(keypad_buf);
+            else rain_anim_trigger(keypad_buf);
+            keypad_len = 0;
+            keypad_until = time(NULL) + 3;
+        } else if (keypress >= 32 && keypress < 127 && cmd_pending == 0) {
+            /* Printable character: add to keypad buffer */
+            if (keypad_len < (int)sizeof(keypad_buf) - 1) {
+                keypad_buf[keypad_len++] = keypress;
+                keypad_buf[keypad_len] = '\0';
+                keypad_until = time(NULL) + 10; /* Show for 10 seconds */
+            }
+        } else {
+            switch (keypress) {
+    #ifdef _WIN32
+            case 3: /* Ctrl-C. Fall through */
+    #endif
+            case 'a':
+                asynch = 1 - asynch;
+                break;
+            case 'b':
+                bold = 1;
+                break;
+            case 'B':
+                bold = 2;
+                break;
+            case 'L':
+                lock = 1;
+                break;
+            case 'n':
+                bold = 0;
+                break;
+            case '0': /* Fall through */
+            case '1': /* Fall through */
+            case '2': /* Fall through */
+            case '3': /* Fall through */
+            case '4': /* Fall through */
+            case '5': /* Fall through */
+            case '6': /* Fall through */
+            case '7': /* Fall through */
+            case '8': /* Fall through */
+            case '9':
+                update = (keypress - '0') * 3; /* 0-270 ms per frame */
+                break;
+            case '!':
+                mcolor = COLOR_RED;
+                rainbow = 0;
+                break;
+            case '@':
+                mcolor = COLOR_GREEN;
+                rainbow = 0;
+                break;
+            case '#':
+                mcolor = COLOR_YELLOW;
+                rainbow = 0;
+                break;
+            case '$':
+                mcolor = COLOR_BLUE;
+                rainbow = 0;
+                break;
+            case '%':
+                mcolor = COLOR_MAGENTA;
+                rainbow = 0;
+                break;
+            case 'r':
+                 rainbow = 1;
+                 break;
+            case 'm':
+                 lambda = !lambda;
+                 break;
+            case '^':
+                mcolor = COLOR_CYAN;
+                rainbow = 0;
+                break;
+            case '&':
+                mcolor = COLOR_WHITE;
+                rainbow = 0;
+                break;
+            case 'A':
+                adaptive = !adaptive;
+                break;
+            case 'p':
+            case 'P':
+                pause_val = (pause_val == 0)?1:0;
+                break;
+
+            }
+        }
+}

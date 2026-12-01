@@ -368,5 +368,10 @@ int read_first_int(const char *path, long *out);
 void alert_read(alert_reading_t *r);
 int alert_bits(const alert_reading_t *r, int held, char *why, size_t n);
 void alerts_tick(void);
+void parse_options(int argc, char *argv[], cmatrix_config_t *saved_config, int *do_setup, const char **start_plugin);
+void handle_key(int keypress);
+void rain_tick(void);
+void rain_frame(void);
+void curses_start(void);
 
 #endif /* GLITCHFALL_H */

@@ -1,5 +1,5 @@
 name = "rainctl"
-description = "scenes: cpu gpu traffic memory gauges disk all aqua pioneer fire"
+description = "scenes: cpu gpu traffic memory gauges disk all aqua pioneer fire agents"
 key = "k"
 morph = "instant"
 
@@ -18,3 +18,4 @@ all = "h all"
 aqua = "f aqua aqua fish"
 pioneer = "t mountains pioneer"
 fire = "b fire campfire"
+agents = "a agents agents"

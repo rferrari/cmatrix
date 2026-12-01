@@ -43,6 +43,7 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `f` | Aqua, the fish; busy processes (over 10% of a core) swim by as small fish |
 | `t` | The pioneer trek (the mountains) |
 | `b` | Fire: a campfire, the flame is the battery and the sparks the CPU's heat |
+| `a` | Agents: one figure per coding agent, walking while it works |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |
 
 Only these letters switch scenes; the digits never do. Pick another command key in `--setup` by pressing it. Setup refuses
@@ -101,6 +102,8 @@ memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive
 
 - `command_key`, for example `"ctrl+g"`.
 - `theme`, plus speed, density and colour for `custom`.
+- `agents`, the programs the agents scene counts, e.g. `"claude hermes codex"` (default: claude hermes codex opencode
+  gemini aider pioneer).
 - `alerts` (on by default) and its lines: `alert_mem = 95` (% of memory in use), `alert_disk = 90` (% of `/` or your home
   disk), `alert_temp = 90` (CPU, °C), `alert_battery = 15` (% left while on battery). Every 5 seconds glitchfall checks
   them; when one is crossed the rain turns red for a few seconds and a line says why ("disk home 91% full"), whatever is

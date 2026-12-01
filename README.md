@@ -27,6 +27,7 @@ Press `ctrl+g`, then one letter.
 | `h` | **All** | every live scene at once, made for full screen |
 | `f` | **Aqua** | a fish and its anemone, in seven colours (`c`); it darts when the CPU is idle and drifts under load, and every process using over 10% of a core swims by as a small fish |
 | `b` | **Fire** | a campfire: the flame is your battery, sparks fly as the CPU heats up (the heat alone without a battery) |
+| `a` | **Agents** | one figure per coding agent (Claude Code, Hermes, Codex…) with its project: walking while it works, sitting while it waits |
 | `t` | **Pioneer** | a night trek through snowy peaks to a mountain lake, after pioneer-cli's intro |
 
 | In a small window | | |

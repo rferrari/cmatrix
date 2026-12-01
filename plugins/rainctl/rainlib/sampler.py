@@ -28,6 +28,7 @@ class Sampler:
         self.disks = []                  # [(mount, used bytes, total bytes)], one per real filesystem
         self.disk_read = self.disk_write = 0.0  # bytes/s, all physical disks
         self.procs = []                  # [(cpu %, name, pid)], busiest first; % of one core, like top
+        self.proc_cpu = {}               # pid -> cpu % for every process over 0.5% of a core
         self.disk_prev = None
         self.proc_prev = {}              # pid -> cpu ticks at the last sample
         self.last = 0.0
@@ -124,6 +125,7 @@ class Sampler:
                 pct = max(0, t - self.proc_prev[pid]) / hz / dt * 100
                 if pct >= 0.5:
                     procs.append((pct, name, pid))
+        self.proc_cpu = {pid: pct for pct, name, pid in procs}  # every process over 0.5% of a core
         self.procs = sorted(procs, reverse=True)[:8]
         self.proc_prev = {pid: t for pid, (name, t) in ticks.items()}
 

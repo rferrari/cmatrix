@@ -5,14 +5,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & run
 
 ```sh
-autoreconf -i && ./configure   # once (or: mkdir build && cd build && cmake ..)
+autoreconf -i && ./configure   # once (autotools is the only build system)
 make                           # also: make build
 make start                     # build and run ./glitchfall from the tree
 make check                     # smoke test (tests/smoke.py), no screen needed
 ./glitchfall --setup           # interactive theme/config setup
 ```
 
-Needs ncurses headers. `make check` runs `tests/smoke.py`: plugins compile, `--help` works, every rainctl scene opens and draws, all with a temporary HOME. Run it before every commit. CI (`.travis.yml`) only checks that both the autotools and CMake builds compile with gcc and clang. Keep `Makefile.am` and `CMakeLists.txt` in sync when adding sources or targets.
+Needs ncurses headers. `make check` runs `tests/smoke.py`: plugins compile, `--help` works, every rainctl scene opens and draws, all with a temporary HOME. Run it before every commit. CI (`.travis.yml`) builds with gcc and clang and runs `make check`. New sources and targets go in `Makefile.am` (the CMake build was removed in 2026-12).
 
 ## Architecture
 

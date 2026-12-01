@@ -40,7 +40,7 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `k` `u` `l` `m` `n` | Scenes: CPU (its status line names the busiest process when it uses over 10% of a core), GPU, traffic, memory, gauges |
 | `d` | Disk: each disk a reservoir; reads and writes pour over the dam |
 | `h` | All the data scenes, stacked |
-| `f` | Aqua, the fish |
+| `f` | Aqua, the fish; busy processes (over 10% of a core) swim by as small fish |
 | `t` | The pioneer trek (the mountains) |
 | `b` | Fire: a campfire, the flame is the battery and the sparks the CPU's heat |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |

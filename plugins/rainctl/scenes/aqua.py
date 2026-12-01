@@ -66,6 +66,7 @@ class Aqua:
         self.facing, self.turn = 1, None   # turn: 0..1 while turning around
         self.speed = max(0.35, self.length / 45)
         self.bubbles = []                  # [x, y, wobble phase]
+        self.school = {}                   # pid -> small fish for a busy process: x, y, dir, speed, color, size, name
         self.sand = [random.random() for _ in range(cols)]
 
     def key(self, k):
@@ -85,8 +86,43 @@ class Aqua:
     def y(self):
         return self.y0 + self.bob * math.sin(self.tick * 0.045)
 
+    SCHOOL_MIN = 10.0   # % of a core: a process busier than this swims in the tank (adam: top process over 10%)
+    SCHOOL_COLORS = "CYGMBW"
+
+    def swim_school(self):
+        """One small fish per process over SCHOOL_MIN, longer the busier it is; they come and go with the load"""
+        busy = {pid: (pct, name) for pct, name, pid in self.data.procs if pct > self.SCHOOL_MIN}
+        for pid in list(self.school):
+            if pid not in busy:
+                del self.school[pid]
+        top_water, low_water = 2, max(3, self.bed - 2)
+        for pid, (pct, name) in list(busy.items())[:6]:
+            f = self.school.get(pid)
+            if f is None:
+                rng = random.Random(pid)
+                f = self.school[pid] = {"x": rng.uniform(0, self.cols), "y": rng.uniform(top_water, low_water),
+                                        "dir": rng.choice((-1, 1)), "color": self.SCHOOL_COLORS[pid % 6], "name": name}
+            f["size"] = 3 + min(6, int(pct / 25))
+            f["speed"] = 0.4 + min(1.2, pct / 100)
+            f["pct"] = pct
+        for f in self.school.values():
+            f["x"] += f["dir"] * f["speed"]
+            f["y"] = min(max(2.0, f["y"] + 0.15 * math.sin(self.tick * 0.07 + f["x"] * 0.05)), max(3.0, self.bed - 2.0))
+            if f["x"] < -f["size"] or f["x"] > self.cols + f["size"]:
+                f["dir"] = -f["dir"]
+
+    def draw_school(self, c):
+        for f in self.school.values():
+            n, x0, y = f["size"], int(f["x"]), int(round(f["y"]))
+            for i in range(n):
+                k = i if f["dir"] > 0 else n - 1 - i   # 0 tail .. n-1 nose
+                ch = "}" if k == 0 else (">" if k == n - 1 else None) if f["dir"] > 0 else \
+                    ("{" if k == 0 else ("<" if k == n - 1 else None))
+                c.put(y, x0 + i, ch or GLYPHS.shade(x0 + i, y, self.tick, 2, 4), f["color"])
+
     def step(self):
         self.tick += 1
+        self.swim_school()
         target = 0.4 + 1.2 * (1 - min(1.0, max(0.0, self.data.cpu)))
         self.pace += (target - self.pace) * 0.1   # about two seconds to settle, so it never jerks
         self.phase += 0.9 * self.pace
@@ -204,6 +240,7 @@ class Aqua:
         for base, h, phase, front in self.tentacles:
             if not front:
                 self.tentacle(c, base, h, phase, "m", "m")
+        self.draw_school(c)
         self.fish(c)
         for base, h, phase, front in self.tentacles:
             if front:
@@ -213,4 +250,6 @@ class Aqua:
 
     def status(self):
         mood = "darting" if self.pace > 1.3 else ("swimming" if self.pace > 0.8 else "drifting")
-        return f"[AQUA]  {self.PALETTES[self.palette][0]}  cpu {self.data.cpu * 100:.0f}%: {mood}  [c=colour r=rain]"
+        top = max(self.school.values(), key=lambda f: f["pct"], default=None)
+        busy = f"  {len(self.school)} busy: {top['name']} {top['pct']:.0f}%" if top else ""
+        return f"[AQUA]  {self.PALETTES[self.palette][0]}  cpu {self.data.cpu * 100:.0f}%: {mood}{busy}  [c=colour r=rain]"

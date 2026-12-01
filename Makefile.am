@@ -1,5 +1,5 @@
 bin_PROGRAMS = glitchfall
-glitchfall_SOURCES = src/glitchfall.c
+glitchfall_SOURCES = src/glitchfall.c src/rain.c src/themes.c src/config.c src/plugins.c src/commands.c src/alerts.c src/glitchfall.h
 glitchfall_LDADD = -lm
 
 man_MANS = docs/glitchfall.1

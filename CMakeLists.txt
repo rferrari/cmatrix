@@ -20,7 +20,7 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/config.h")
     message(STATUS "Looking for include file config.h - missing")
 else()
     message(STATUS "Looking for include file config.h - found")
-    include_directories(${CMAKE_SOURCE_DIR})  # src/glitchfall.c includes it from the top of the tree
+    include_directories(${CMAKE_SOURCE_DIR})  # src/glitchfall.c src/rain.c src/themes.c src/config.c src/plugins.c src/commands.c src/alerts.c includes it from the top of the tree
 endif()
 
 # configure_file(config.h.in config.h)
@@ -65,7 +65,7 @@ if (HAVE_USE_DEFAULT_COLORS)
     add_definitions(-DHAVE_USE_DEFAULT_COLORS)
 endif()
 
-add_executable(glitchfall src/glitchfall.c)
+add_executable(glitchfall src/glitchfall.c src/rain.c src/themes.c src/config.c src/plugins.c src/commands.c src/alerts.c)
 
 # glitchfall looks for plugins next to its binary: in an out-of-source build, link the source tree's plugins/ there
 if(NOT CMAKE_BINARY_DIR STREQUAL CMAKE_SOURCE_DIR)

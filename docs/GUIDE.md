@@ -46,7 +46,8 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `a` | Agents: one figure per coding agent, walking while it works |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |
 
-Only these letters switch scenes; the digits never do. Pick another command key in `--setup` by pressing it. Setup refuses
+Only these letters switch scenes; the digits never do. Switching washes the old scene out: a curtain of bright rain falls
+for about half a second, the new scene above it. Pick another command key in `--setup` by pressing it. Setup refuses
 keys your terminal or glitchfall already use and says what each one does.
 
 **Typing.** Type a word and it lights up on a small keyboard on screen. Press Enter:

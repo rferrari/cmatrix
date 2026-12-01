@@ -136,3 +136,21 @@ class Band:
     def text(self, y, x, s, color="t", opaque=True):
         for i, ch in enumerate(s):
             self.put(y, x + i, NBSP if opaque and ch == " " else ch, color)
+
+
+WASH = 0.6  # seconds a scene change takes: the rain washes the old scene out and the new one in
+
+
+def wash(new, old, progress, tick):
+    """Mix two canvases of the same size while a scene changes: a curtain of bright rain falls from the top; above it the
+    new scene, below it the old one. progress 0..1. Row 0 (the status line) is always the new scene's."""
+    if old is None or old.rows != new.rows or old.cols != new.cols:
+        return new
+    cut = 1 + int(progress * (new.rows + 2))  # the curtain's head row, past the bottom at the end
+    for y in range(1, new.rows):
+        if y > cut:
+            new.cells[y] = list(old.cells[y])
+        elif y >= cut - 2:  # the curtain: three rows of rain heads, brightest in front
+            color = ("C", "c", "W")[y - cut + 2]
+            new.cells[y] = [(GLYPHS.at(x, y, tick, 1), color) for x in range(new.cols)]
+    return new

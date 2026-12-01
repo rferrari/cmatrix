@@ -307,7 +307,25 @@ def check_alerts():
         ok("alerts = false turns them off")
 
 
-CHECKS = [check_scene_table, check_props_presets, check_sampler, check_alerts]  # later steps add checks here
+def check_wash():
+    """Changing scene washes the old one out: the frames speed up and a frame shows the new status above old rows"""
+    run = os.path.join(PLUGINS, "rainctl", "run")
+    out, code, err = talk(run, [["size 20 80", "theme matrix", "scene cpu"], ["scene memory"]], seconds=2.4, delay=1.2)
+    frames = [f for f in out.split("\nend") if "row " in f]
+    curtain = re.compile(r"^row \^W[^ ^]{60,}$", re.M)  # a full row of bright rain heads
+    mixed = [f for f in frames if "[MEMORY]" in f and curtain.search(f)]
+    after = [f for f in frames if "[MEMORY]" in f]
+    if code != 0:
+        fail(f"wash: rainctl exit {code} ({err.strip()[-200:]})")
+    elif len(after) < 8:
+        fail(f"wash: only {len(after)} frames in 1.2 s after the change (expected the faster wash frames)")
+    elif not mixed:
+        fail("wash: no frame with the curtain while the scene changed")
+    else:
+        ok(f"wash: the change sends {len(after)} frames in 1.2 s, {len(mixed)} with the curtain")
+
+
+CHECKS = [check_scene_table, check_props_presets, check_sampler, check_alerts, check_wash]
 
 if __name__ == "__main__":
     sys.exit(main())

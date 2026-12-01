@@ -92,11 +92,16 @@ def main():
     data = Sampler()
     index, frozen, scene = 0, False, None
     pending = b""
-    last = 0.0
+    last = last_step = 0.0
+    shown = None              # the last canvas sent, to wash out when the scene changes
+    wash_from, wash_start = None, 0.0
+    tick = 0
 
     while True:
         # os.read, not sys.stdin: Python's buffering hides lines from select()
-        ready, _, _ = select.select([0], [], [], max(0.0, FRAME - (time.time() - last)))
+        washing = wash_from is not None and time.time() - wash_start < WASH
+        interval = 0.05 if washing else FRAME  # more frames while the curtain falls, the scenes still step at FRAME
+        ready, _, _ = select.select([0], [], [], max(0.0, interval - (time.time() - last)))
         if ready:
             chunk = os.read(0, 4096)
             if not chunk:
@@ -119,6 +124,8 @@ def main():
                     names = [s.name for s in SCENES]
                     if words[1] in names:
                         # Build it now, so a key in the same read (space) reaches the new scene, and start unfrozen
+                        if scene is not None and names.index(words[1]) != index and shown is not None:
+                            wash_from, wash_start = shown, time.time()  # the old scene washes out
                         index, frozen = names.index(words[1]), False
                         scene = SCENES[index](rows, cols, data)
                 elif words[0] == "key" and len(words) == 2:
@@ -134,14 +141,17 @@ def main():
                     elif scene is not None and hasattr(scene, "key"):
                         scene.key(k)  # Scene-specific keys, like r in cpu
 
-        if time.time() - last < FRAME:
+        washing = wash_from is not None and time.time() - wash_start < WASH
+        if time.time() - last < (0.05 if washing else FRAME):
             continue
         last = time.time()
+        tick += 1
         data.sample()
         if scene is None:
             scene = SCENES[index](rows, cols, data)
-        if not frozen:
+        if not frozen and last - last_step >= FRAME * 0.9:
             scene.step()
+            last_step = last
 
         canvas = Canvas(rows, cols)
         if rows >= 6 and cols >= 20:
@@ -151,6 +161,11 @@ def main():
         canvas.text(0, 0, f" {status} ", "T")
         if len(status) + len(hint) + 4 < cols:
             canvas.text(0, cols - len(hint) - 1, hint, "t")
+        if washing:
+            canvas = wash(canvas, wash_from, (last - wash_start) / WASH, tick)
+        else:
+            wash_from = None
+        shown = canvas
 
         out = ["title rainctl"] + ["row " + line for line in canvas.lines()] + ["end"]
         sys.stdout.write("\n".join(out) + "\n")

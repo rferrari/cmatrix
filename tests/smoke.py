@@ -25,6 +25,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+sys.dont_write_bytecode = True  # importing the plugins must not leave __pycache__ in plugins/
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGINS = os.path.join(ROOT, "plugins")
 BINARY = os.environ.get("GLITCHFALL", os.path.join(ROOT, "glitchfall"))

@@ -11,6 +11,10 @@ start: glitchfall
 
 build: glitchfall
 
+# make check: the smoke test (tests/smoke.py), no screen needed, never touches your config
+check-local: glitchfall
+	@GLITCHFALL=$(abs_builddir)/glitchfall python3 $(srcdir)/tests/smoke.py
+
 if MATRIX_FONTS
 BUILD_FONTS = 1
 else
@@ -21,7 +25,7 @@ EXTRA_DIST =	COPYING INSTALL install-sh \
 		missing mkinstalldirs matrix.fnt \
 		matrix.psf.gz mtx.pcf docs/glitchfall.1 cmatrix.spec \
 		docs/PLUGINS.md plugins/sysmon/run plugins/sysmon/plugin.toml \
-		plugins/_template/run plugins/_template/plugin.toml
+		plugins/_template/run plugins/_template/plugin.toml tests/smoke.py
 
 install-data-local:
 	@if test $(BUILD_FONTS) = 1; then \

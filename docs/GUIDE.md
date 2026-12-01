@@ -32,7 +32,9 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `/` | Plugin list |
 | `q` | Quit |
 | `Esc` or `g` | Cancel, or close the open scene or plugin: back to the rain |
-| `1` `2` `3` `4` | Next theme, speed, density; adaptive mode on/off |
+| `1` `2` | Previous, next theme |
+| `3` `4` | Next density; adaptive mode on/off |
+| `v` | Next speed |
 | `5` or `R` | Reload the config |
 | `6`–`0` | Open plugins 1–5 of the list |
 | `k` `u` `l` `m` `n` | Scenes: CPU, GPU, traffic, memory, gauges |

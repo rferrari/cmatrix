@@ -98,7 +98,7 @@ awk '/^title/{b=""} /^row /{sub(/^row /,""); b=b $0 "\n"} END{printf "%s", b}' /
   | sed -E 's/\^\^/@C@/g; s/\^[a-zA-Z]//g; s/@C@/^/g; s/\xc2\xa0/./g'
 ```
 
-(`.` marks opaque blanks.) Test at 10 rows: glitchfall's inline band mode (`max_rows = 10`, the default) gives plugins only 10 rows, so a scene must still read at that height. Also try a wide terminal (e.g. 40×220) and the `hacker` theme. Then try it for real: `make start`, `ctrl+g` then the plugin's key.
+(`.` marks opaque blanks.) Test at 10 rows: glitchfall is full screen and follows the terminal, so a small window gives plugins only about 10 rows, and a scene must still read at that height. Also try a wide terminal (e.g. 40×220) and the `hacker` theme. Then try it for real: `make start`, `ctrl+g` then the plugin's key.
 
 ## Checklist when you change a plugin
 

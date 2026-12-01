@@ -1148,7 +1148,7 @@ static void plugin_scan_dir(const char *base) {
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qRhulmnfi0123456789", k)) { /* k stays rainctl's own key */
+        if (k > 0 && strchr("?/qRgvhulmnft0123456789", k)) { /* k stays rainctl's own key */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)

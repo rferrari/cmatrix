@@ -37,7 +37,7 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `v` | Next speed |
 | `5` or `R` | Reload the config |
 | `6`–`0` | Open plugins 1–5 of the list |
-| `k` `u` `l` `m` `n` | Scenes: CPU, GPU, traffic, memory, gauges |
+| `k` `u` `l` `m` `n` | Scenes: CPU (its status line names the busiest process when it uses over 10% of a core), GPU, traffic, memory, gauges |
 | `h` | All the data scenes, stacked |
 | `f` | Aqua, the fish |
 | `t` | The pioneer trek (the mountains) |

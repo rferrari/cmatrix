@@ -248,7 +248,34 @@ def check_props_presets():
         ok("props: presets come from glitchfall, and neon copies to custom with every value")
 
 
-CHECKS = [check_scene_table, check_props_presets]  # later steps add checks here
+def check_sampler():
+    """rainctl's Sampler reads battery, temperatures, disks, disk I/O and processes, and stays cheap"""
+    mod = load(os.path.join(PLUGINS, "rainctl", "run"), "rainctl_sampler")
+    d = mod.Sampler()
+    time.sleep(1.05)
+    t = time.time()
+    d.sample()
+    took = time.time() - t
+    shown = (f"battery {d.battery}, temps {sorted(d.temps)}, {len(d.disks)} disk(s), "
+             f"io {d.disk_read:.0f}/{d.disk_write:.0f} B/s, {len(d.procs)} busy process(es), top {d.top_process()}")
+    bad = []
+    if d.battery is not None and not (0 <= d.battery[0] <= 100):
+        bad.append("battery percent")
+    if not d.disks:
+        bad.append("no disk found")
+    if any(u > t for _, u, t in d.disks):
+        bad.append("disk used > total")
+    if d.procs and d.procs != sorted(d.procs, reverse=True):
+        bad.append("processes not busiest first")
+    if took > 0.25:
+        bad.append(f"one sample took {took:.2f} s")
+    if bad:
+        fail(f"sampler: {', '.join(bad)} ({shown})")
+    else:
+        ok(f"sampler: {shown}, {took * 1000:.0f} ms")
+
+
+CHECKS = [check_scene_table, check_props_presets, check_sampler]  # later steps add checks here
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -97,6 +97,13 @@ class Sampler:
         self.rx = self.tx = 0.0          # bytes/s
         self.alloc = self.freed = 0.0    # bytes/s of pages allocated / freed
         self.mem = {}                    # /proc/meminfo in kB
+        self.battery = None              # (percent, "charging" | "discharging" | "full" | "idle"), None: no battery
+        self.temps = {}                  # {"cpu": (celsius, critical), "ssd": ...}
+        self.disks = []                  # [(mount, used bytes, total bytes)], one per real filesystem
+        self.disk_read = self.disk_write = 0.0  # bytes/s, all physical disks
+        self.procs = []                  # [(cpu %, name, pid)], busiest first; % of one core, like top
+        self.disk_prev = None
+        self.proc_prev = {}              # pid -> cpu ticks at the last sample
         self.last = 0.0
         self.sample(force=True)
         time.sleep(0.25)  # A second read, so the first frame has real deltas
@@ -174,6 +181,121 @@ class Sampler:
             self.alloc = max(0, alloc - self.vm_prev[0]) * page / dt
             self.freed = max(0, freed - self.vm_prev[1]) * page / dt
         self.vm_prev = (alloc, freed)
+
+        self.battery = read_battery()
+        self.temps = temps()
+        self.disks = read_disks()
+        io = read_disk_io()
+        if self.disk_prev and io:
+            self.disk_read = max(0, io[0] - self.disk_prev[0]) / dt
+            self.disk_write = max(0, io[1] - self.disk_prev[1]) / dt
+        self.disk_prev = io
+        ticks = read_proc_ticks()
+        hz = os.sysconf("SC_CLK_TCK")
+        procs = []
+        for pid, (name, t) in ticks.items():
+            if pid in self.proc_prev:
+                pct = max(0, t - self.proc_prev[pid]) / hz / dt * 100
+                if pct >= 0.5:
+                    procs.append((pct, name, pid))
+        self.procs = sorted(procs, reverse=True)[:8]
+        self.proc_prev = {pid: t for pid, (name, t) in ticks.items()}
+
+    def top_process(self, over=10.0):
+        """(cpu %, name) of the busiest process when it uses more than `over` % of a core, else None (adam: show the
+        top process above 10%)"""
+        if self.procs and self.procs[0][0] > over:
+            return self.procs[0][:2]
+        return None
+
+
+def read_battery():
+    """(percent, state) of the first battery in /sys/class/power_supply, None when there's no battery"""
+    base = "/sys/class/power_supply"
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(base, name)
+        try:
+            with open(os.path.join(path, "type")) as f:
+                if f.read().strip() != "Battery":
+                    continue
+            with open(os.path.join(path, "capacity")) as f:
+                pct = int(f.read().strip())
+            with open(os.path.join(path, "status")) as f:
+                status = f.read().strip().lower()
+        except (OSError, ValueError):
+            continue
+        state = {"charging": "charging", "discharging": "discharging", "full": "full"}.get(status, "idle")
+        return pct, state
+    return None
+
+
+REAL_FS = {"ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "zfs", "ntfs", "ntfs3", "exfat", "vfat", "apfs", "hfsplus"}
+
+
+def read_disks(min_bytes=2 << 30):
+    """[(mount, used, total)] for each real filesystem of at least 2 GiB, one per device (btrfs / and /home share one)"""
+    seen, out = set(), []
+    try:
+        with open("/proc/mounts") as f:
+            mounts = [line.split()[:3] for line in f]
+    except OSError:
+        return out
+    for dev, mount, fstype in mounts:
+        if fstype not in REAL_FS or dev in seen:
+            continue
+        mount = mount.replace("\\040", " ")
+        try:
+            st = os.statvfs(mount)
+        except OSError:
+            continue
+        total = st.f_blocks * st.f_frsize
+        if total < min_bytes:
+            continue
+        seen.add(dev)
+        out.append((mount, total - st.f_bavail * st.f_frsize, total))
+    return out
+
+
+def read_disk_io():
+    """(bytes read, bytes written) since boot, summed over physical disks (not partitions, zram, loop or device-mapper)"""
+    try:
+        physical = {d for d in os.listdir("/sys/block") if os.path.exists(f"/sys/block/{d}/device")}
+        rd = wr = 0
+        with open("/proc/diskstats") as f:
+            for line in f:
+                v = line.split()
+                if len(v) > 9 and v[2] in physical:
+                    rd += int(v[5]) * 512
+                    wr += int(v[9]) * 512
+        return rd, wr
+    except (OSError, ValueError):
+        return None
+
+
+def read_proc_ticks():
+    """{pid: (name, utime + stime ticks)} for every process"""
+    out = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                raw = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        lp, rp = raw.find("("), raw.rfind(")")
+        if lp < 0 or rp < 0:
+            continue
+        rest = raw[rp + 2:].split()
+        try:
+            out[int(pid)] = (raw[lp + 1:rp], int(rest[11]) + int(rest[12]))
+        except (IndexError, ValueError):
+            continue
+    return out
 
 
 def human(rate):
@@ -356,7 +478,9 @@ class CPU:
                 c.glyph(front_top - k - 1, ax, self.tick, "R" if self.tick % 6 < 3 else "r", period=1)
 
     def status(self):
-        return f"[CPU]  load: {self.data.cpu * 100:3.0f}%  cores: {len(self.data.cores)}  [r=rain]"
+        top = self.data.top_process()
+        busy = f"  top: {top[1]} {top[0]:.0f}%" if top else ""
+        return f"[CPU]  load: {self.data.cpu * 100:3.0f}%  cores: {len(self.data.cores)}{busy}  [r=rain]"
 
 
 ENGINE_SHORT = {"render": "3D", "copy": "COPY", "video": "VIDEO", "video-enhance": "VE", "compute": "COMP",
@@ -871,7 +995,7 @@ class Gauges:
             g = min(1.0, max(per_engine.values(), default=0) / (dt * 1e9))
             bars.append(("GPU", g, f"{g * 100:.0f}%"))
         self.gpu_prev = (gpu, now)
-        for kind, (t, crit) in temps().items():
+        for kind, (t, crit) in self.data.temps.items():
             bars.append(({"cpu": "PKG", "ssd": "SSD"}.get(kind, kind.upper()), t / crit, f"{t:.0f}°C"))  # PKG: CPU package sensor
         bars += hwmon_extra()
         self.bars = bars

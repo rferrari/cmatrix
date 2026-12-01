@@ -275,7 +275,37 @@ def check_sampler():
         ok(f"sampler: {shown}, {took * 1000:.0f} ms")
 
 
-CHECKS = [check_scene_table, check_props_presets, check_sampler]  # later steps add checks here
+def check_alerts():
+    """glitchfall --alerts reads memory, disk, heat and battery; a line set low in the config makes it fire once"""
+    def run_alerts(cfg_text):
+        home = tempfile.mkdtemp(prefix="glitchfall-alerts-", dir=HOME)
+        if cfg_text:
+            os.makedirs(os.path.join(home, ".config", "glitchfall"))
+            with open(os.path.join(home, ".config", "glitchfall", "glitchfall.toml"), "w") as f:
+                f.write(cfg_text)
+        r = subprocess.run([BINARY, "--alerts"], env=dict(ENV, HOME=home), stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10)
+        return r.returncode, {l.split()[0]: l.split()[1:] for l in r.stdout.splitlines() if l.strip()}
+    code, got = run_alerts(None)
+    if code != 0 or not {"memory", "disk", "temp", "battery"} <= set(got):
+        fail(f"glitchfall --alerts: exit {code}, lines {sorted(got)}")
+        return
+    if got["disk"][2] == "ALERT" or got["memory"][2] == "ALERT":
+        print(f"note glitchfall --alerts fires with the default lines on this machine: {got}")
+    ok(f"alerts read: memory {got['memory'][0]}%, disk {got['disk'][0]}%, cpu {got['temp'][0]}C, battery {got['battery'][0]}")
+    code, got = run_alerts('[general]\ntheme = "matrix"\nalert_disk = 1\n')
+    if got.get("disk", ["", "", ""])[2] != "ALERT" or "line" not in got or got["line"][0] != "disk":
+        fail(f"alert_disk = 1 does not fire the disk alert: {got}")
+    else:
+        ok(f"alert_disk = 1 fires: {' '.join(got['line'])}")
+    code, got = run_alerts('[general]\ntheme = "matrix"\nalerts = false\nalert_disk = 1\n')
+    if got.get("alerts") != ["off"]:
+        fail(f"alerts = false is not read: {got.get('alerts')}")
+    else:
+        ok("alerts = false turns them off")
+
+
+CHECKS = [check_scene_table, check_props_presets, check_sampler, check_alerts]  # later steps add checks here
 
 if __name__ == "__main__":
     sys.exit(main())

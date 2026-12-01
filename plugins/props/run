@@ -99,6 +99,7 @@ SETTINGS = [
     Setting("rainbow", "rainbow", choices=ONOFF, look=True),
     Setting("lambda", "lambda", choices=ONOFF, look=True),
     Setting("adaptive", "adaptive", choices=ONOFF, note="slow down under load"),
+    Setting("alerts", "alerts", choices=[("true", "on"), ("false", "off")], note="red rain when memory, disk, heat or battery cross a line"),
     Setting("command_key", "command key", note="change it in --setup"),
 ]
 

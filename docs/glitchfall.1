@@ -178,6 +178,13 @@ and profiles), j for sysmon, k for rainctl.
 Digits never switch rainctl scenes; only the letters above do.
 Plugins live in ~/.config/glitchfall/plugins/ and in plugins/ next to the
 binary; see docs/PLUGINS.md.
+.SH ALERTS
+Every 5 seconds glitchfall checks memory, the disks of / and your home, the CPU
+temperature and the battery. When one crosses its line the rain turns red for
+a few seconds and a line says why. The lines are alert_mem (95, percent in
+use), alert_disk (90), alert_temp (90, degrees C) and alert_battery (15,
+percent left while discharging) in the config; alerts = false turns them off.
+glitchfall \-\-alerts prints the readings and which alerts would fire.
 .SH BUGS
 This program is very CPU intensive.  Don't be surprised if it eats up over
 40% of your CPU at times.

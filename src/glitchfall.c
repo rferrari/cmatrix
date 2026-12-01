@@ -150,6 +150,11 @@ int pause_val = 0;
 int classic = 0; /* Character set: 0 latin, 1 katakana (-c), 2 hex */
 int changes = 0;
 int adaptive = 1; /* Slow down / thin out with system load */
+int alerts = 1;        /* Red rain and a line when memory, a disk, the CPU's heat or the battery cross a line */
+int alert_mem = 95;    /* % of memory in use */
+int alert_disk = 90;   /* % of a disk in use (/ and the home directory's) */
+int alert_temp = 90;   /* CPU package, degrees C */
+int alert_battery = 15; /* % left, while discharging */
 char *theme_name = NULL; /* Active theme, passed to plugins */
 int cycle_theme = 0; /* "cycle" theme: next preset each time a plugin closes */
 int pulse_theme = 0; /* "pulse" theme: look follows system load */
@@ -188,6 +193,7 @@ typedef struct {
     int oldstyle;
     int lock_mode;
     int adaptive;
+    int alerts, alert_mem, alert_disk, alert_temp, alert_battery;
     int command_key;
     char *message;
     char *theme_name;
@@ -284,6 +290,7 @@ void usage(void) {
     printf(" --setup: Run interactive setup to configure default settings\n");
     printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
     printf(" --scenes, --themes: List rainctl's scenes or the preset themes and exit (used by plugins and make check)\n");
+    printf(" --alerts: Show what the alerts read now (memory, disk, CPU heat, battery) and exit\n");
 }
 
 void version(void) {
@@ -712,7 +719,6 @@ static int config_load(cmatrix_config_t *config) {
             else if (strcmp(key, "oldstyle") == 0) config->oldstyle = atoi(value);
             else if (strcmp(key, "lock_mode") == 0) config->lock_mode = atoi(value);
             else if (strcmp(key, "adaptive") == 0) config->adaptive = atoi(value);
-    
             else if (strcmp(key, "command_key") == 0 && cmdkey_parse(value) >= 0) config->command_key = cmdkey_parse(value);
             else if (strcmp(key, "message") == 0) {
                 if (config->message) free(config->message);
@@ -743,6 +749,11 @@ static int config_load(cmatrix_config_t *config) {
     config->oldstyle = toml_get_int(toml, "oldstyle", 0);
     config->lock_mode = toml_get_int(toml, "lock_mode", 0);
     config->adaptive = toml_get_int(toml, "adaptive", 1);
+    config->alerts = toml_get_bool(toml, "alerts", toml_get_int(toml, "alerts", 1));
+    config->alert_mem = toml_get_int(toml, "alert_mem", 95);
+    config->alert_disk = toml_get_int(toml, "alert_disk", 90);
+    config->alert_temp = toml_get_int(toml, "alert_temp", 90);
+    config->alert_battery = toml_get_int(toml, "alert_battery", 15);
     int ck = cmdkey_parse(toml_get_str(toml, "command_key", "ctrl+g"));
     config->command_key = ck >= 0 ? ck : 7;
     const char *msg = toml_get_str(toml, "message", NULL);
@@ -780,6 +791,11 @@ static int config_save(const cmatrix_config_t *config) {
     toml_write_int(f, "oldstyle", config->oldstyle);
     toml_write_int(f, "lock_mode", config->lock_mode);
     toml_write_int(f, "adaptive", config->adaptive);
+    toml_write_bool(f, "alerts", config->alerts);
+    toml_write_int(f, "alert_mem", config->alert_mem);
+    toml_write_int(f, "alert_disk", config->alert_disk);
+    toml_write_int(f, "alert_temp", config->alert_temp);
+    toml_write_int(f, "alert_battery", config->alert_battery);
     char kname[16];
     toml_write_str(f, "command_key", cmdkey_name(config->command_key, kname, sizeof(kname)));
     if (config->message) toml_write_str(f, "message", config->message);
@@ -827,6 +843,11 @@ static void config_apply(cmatrix_config_t *config) {
     if (config->oldstyle >= 0) oldstyle = config->oldstyle;
     if (config->lock_mode >= 0) lock = config->lock_mode;
     if (config->adaptive >= 0) adaptive = config->adaptive;
+    if (config->alerts >= 0) alerts = config->alerts;
+    if (config->alert_mem > 0) alert_mem = config->alert_mem;
+    if (config->alert_disk > 0) alert_disk = config->alert_disk;
+    if (config->alert_temp > 0) alert_temp = config->alert_temp;
+    if (config->alert_battery > 0) alert_battery = config->alert_battery;
     if (config->command_key > 0) command_key = config->command_key;
     if (config->message) { if (msg) free(msg); msg = strdup(config->message); }
 }
@@ -909,6 +930,7 @@ static void setup_command_key(cmatrix_config_t *config) {
 static void setup_interactive(void) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
+    config.alerts = 1; config.alert_mem = 95; config.alert_disk = 90; config.alert_temp = 90; config.alert_battery = 15;
     config.command_key = 7;
     setup_sane_tty();
     config_load(&config);
@@ -1176,6 +1198,153 @@ static void flash_msg(const char *text) {
     flash_until = time(NULL) + 4;
 }
 
+/* Alerts: every 5 s glitchfall reads memory, the disks of / and $HOME, the CPU package temperature and the battery.
+ * When one crosses its line (alert_mem, alert_disk, alert_temp, alert_battery) the rain turns red for a few seconds
+ * and the line says why, whatever is open. Once per event: it fires again only after the value comes back under the
+ * line by a margin. */
+typedef struct {
+    int mem;            /* % in use, -1 unknown */
+    int disk;           /* % in use of the fuller of / and $HOME, -1 unknown */
+    char disk_at[64];
+    int temp;           /* CPU package, degrees C, -1 unknown */
+    int battery;        /* % left, -1 no battery */
+    int discharging;
+} alert_reading_t;
+
+#ifdef __linux__
+#include <sys/statvfs.h>
+static int disk_pct(const char *path) {
+    struct statvfs v;
+    if (!path || statvfs(path, &v) != 0 || v.f_blocks == 0) return -1;
+    unsigned long long used = (unsigned long long) (v.f_blocks - v.f_bfree), avail = v.f_bavail;
+    return used + avail ? (int) (100 * used / (used + avail)) : -1;
+}
+
+static int read_first_int(const char *path, long *out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int ok = fscanf(f, "%ld", out) == 1;
+    fclose(f);
+    return ok;
+}
+#endif
+
+static void alert_read(alert_reading_t *r) {
+    memset(r, 0, sizeof(*r));
+    r->mem = r->disk = r->temp = r->battery = -1;
+#ifdef __linux__
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (f) {
+        char line[128];
+        long total = 0, avail = -1;
+        while (fgets(line, sizeof(line), f)) {
+            sscanf(line, "MemTotal: %ld kB", &total);
+            sscanf(line, "MemAvailable: %ld kB", &avail);
+        }
+        fclose(f);
+        if (total > 0 && avail >= 0) r->mem = (int) (100 - 100 * avail / total);
+    }
+    const char *paths[] = {"/", getenv("HOME")};
+    for (int i = 0; i < 2; i++) {
+        int p = disk_pct(paths[i]);
+        if (p > r->disk) { r->disk = p; snprintf(r->disk_at, sizeof(r->disk_at), "%s", i ? "home" : "/"); }
+    }
+    DIR *d = opendir("/sys/class/hwmon");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            char path[PATH_MAX], name[32] = "";
+            snprintf(path, sizeof(path), "/sys/class/hwmon/%s/name", e->d_name);
+            FILE *nf = fopen(path, "r");
+            if (!nf) continue;
+            if (!fgets(name, sizeof(name), nf)) name[0] = '\0';
+            fclose(nf);
+            if (strncmp(name, "coretemp", 8) && strncmp(name, "k10temp", 7) && strncmp(name, "zenpower", 8)) continue;
+            for (int t = 1; t <= 64; t++) { /* the hottest sensor of the CPU's chip: the package, or the hottest core */
+                long v;
+                snprintf(path, sizeof(path), "/sys/class/hwmon/%s/temp%d_input", e->d_name, t);
+                if (read_first_int(path, &v) && v / 1000 > r->temp) r->temp = (int) (v / 1000);
+            }
+        }
+        closedir(d);
+    }
+    d = opendir("/sys/class/power_supply");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && r->battery < 0) {
+            char path[PATH_MAX], type[32] = "", status[32] = "";
+            long cap;
+            snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", e->d_name);
+            FILE *tf = fopen(path, "r");
+            if (!tf) continue;
+            if (!fgets(type, sizeof(type), tf)) type[0] = '\0';
+            fclose(tf);
+            if (strncmp(type, "Battery", 7)) continue;
+            snprintf(path, sizeof(path), "/sys/class/power_supply/%s/capacity", e->d_name);
+            if (!read_first_int(path, &cap)) continue;
+            r->battery = (int) cap;
+            snprintf(path, sizeof(path), "/sys/class/power_supply/%s/status", e->d_name);
+            FILE *sf = fopen(path, "r");
+            if (sf) { if (fgets(status, sizeof(status), sf)) r->discharging = !strncmp(status, "Discharging", 11); fclose(sf); }
+        }
+        closedir(d);
+    }
+#endif
+}
+
+/* Which alerts the reading crosses: bit 0 memory, 1 disk, 2 heat, 3 battery. `held` are the ones already on, which
+ * stay on until the value is back under the line by a margin, so a value sitting on the line doesn't flicker. */
+static int alert_bits(const alert_reading_t *r, int held, char *why, size_t n) {
+    int bits = 0;
+    why[0] = '\0';
+    struct { int on, off; const char *fmt; int value; const char *at; } c[4] = {
+        {r->mem >= alert_mem, r->mem < alert_mem - 3, "memory %d%% full", r->mem, NULL},
+        {r->disk >= alert_disk, r->disk < alert_disk - 2, "disk %s %d%% full", r->disk, r->disk_at},
+        {r->temp >= alert_temp, r->temp < alert_temp - 5, "cpu %d\xc2\xb0" "C", r->temp, NULL},
+        {r->battery >= 0 && r->discharging && r->battery <= alert_battery,
+         r->battery < 0 || !r->discharging || r->battery > alert_battery + 5, "battery %d%%", r->battery, NULL},
+    };
+    for (int i = 0; i < 4; i++) {
+        if (c[i].value < 0) continue;
+        int on = c[i].on || ((held >> i & 1) && !c[i].off);
+        if (!on) continue;
+        bits |= 1 << i;
+        if (!(held >> i & 1) && !why[0]) { /* the first new one names the alert */
+            if (c[i].at) snprintf(why, n, c[i].fmt, c[i].at, c[i].value);
+            else snprintf(why, n, c[i].fmt, c[i].value);
+        }
+    }
+    return bits;
+}
+
+static time_t alert_until = 0;
+static int alert_saved_color = -1;
+
+/* Called every frame; reads every 5 s. Turns the rain red with a line when a new alert fires, puts it back after. */
+static void alerts_tick(void) {
+    static time_t last = 0;
+    static int held = 0;
+    time_t now = time(NULL);
+    if (alerts && now - last >= 5) {
+        last = now;
+        alert_reading_t r;
+        char why[64];
+        alert_read(&r);
+        int bits = alert_bits(&r, held, why, sizeof(why));
+        if (bits & ~held && why[0]) {
+            flash_msg(why);
+            alert_until = now + 6;
+            if (alert_saved_color < 0) alert_saved_color = mcolor;
+            mcolor = COLOR_RED;
+        }
+        held = bits;
+    }
+    if (alert_saved_color >= 0 && now >= alert_until) {
+        if (mcolor == COLOR_RED) mcolor = alert_saved_color; /* unless the theme changed meanwhile */
+        alert_saved_color = -1;
+    }
+}
+
 #ifndef _WIN32
 static void plugin_scan_dir(const char *base) {
     DIR *d = opendir(base);
@@ -1332,6 +1501,7 @@ static void plugin_start(int idx) {
 static void config_reload(int quiet) {
     cmatrix_config_t config = {0};
     config.adaptive = 1;
+    config.alerts = 1; config.alert_mem = 95; config.alert_disk = 90; config.alert_temp = 90; config.alert_battery = 15;
     config.command_key = command_key;
     if (config_load(&config)) {
         config_apply(&config);
@@ -1976,6 +2146,7 @@ int main(int argc, char *argv[]) {
     /* Load saved config first */
     cmatrix_config_t saved_config = {0};
     saved_config.adaptive = 1;
+    saved_config.alerts = 1; saved_config.alert_mem = 95; saved_config.alert_disk = 90; saved_config.alert_temp = 90; saved_config.alert_battery = 15;
     saved_config.command_key = 7;
     config_migrate_from_cmatrix();
     config_load(&saved_config);
@@ -1991,6 +2162,7 @@ int main(int argc, char *argv[]) {
         {"version", no_argument, 0, 'V'},
         {"scenes", no_argument, 0, 1001}, /* For make check: the scene table glitchfall read */
         {"themes", no_argument, 0, 1002}, /* The preset themes, for plugins/props and make check */
+        {"alerts", no_argument, 0, 1003}, /* What the alerts read now and which would fire */
         {0, 0, 0, 0}
     };
 
@@ -2013,6 +2185,22 @@ int main(int argc, char *argv[]) {
                 printf("\n");
             }
             exit(EXIT_SUCCESS);
+        case 1003: { /* --alerts: the readings, the lines from the config, and which alerts would fire */
+            cmatrix_config_t ac = saved_config;
+            config_apply(&ac);
+            alert_reading_t r;
+            char why[64];
+            alert_read(&r);
+            int bits = alert_bits(&r, 0, why, sizeof(why));
+            printf("alerts %s\n", alerts ? "on" : "off");
+            printf("memory %d %d %s\n", r.mem, alert_mem, bits & 1 ? "ALERT" : "ok");
+            printf("disk %d %d %s %s\n", r.disk, alert_disk, bits & 2 ? "ALERT" : "ok", r.disk_at[0] ? r.disk_at : "-");
+            printf("temp %d %d %s\n", r.temp, alert_temp, bits & 4 ? "ALERT" : "ok");
+            printf("battery %d %d %s %s\n", r.battery, alert_battery, bits & 8 ? "ALERT" : "ok",
+                   r.battery < 0 ? "none" : r.discharging ? "discharging" : "plugged");
+            if (why[0]) printf("line %s\n", why);
+            exit(EXIT_SUCCESS);
+        }
         case 1002: /* --themes: one preset per line, name color bold classic rainbow lambda update_delay density */
             for (size_t i = 0; i < NUM_THEMES; i++)
                 if (themes[i].color >= 0) /* custom has no values of its own */
@@ -2689,6 +2877,7 @@ if (console) {
         }
 
 frame_done:
+        alerts_tick();
         command_draw();
         if (load_sample() && pulse_theme) pulse_update();
         int delay = update * 10;

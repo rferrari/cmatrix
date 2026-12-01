@@ -99,6 +99,10 @@ memory fewer new streams start. Turn it off with `-A`, the `A` key, or `adaptive
 
 - `command_key`, for example `"ctrl+g"`.
 - `theme`, plus speed, density and colour for `custom`.
+- `alerts` (on by default) and its lines: `alert_mem = 95` (% of memory in use), `alert_disk = 90` (% of `/` or your home
+  disk), `alert_temp = 90` (CPU, °C), `alert_battery = 15` (% left while on battery). Every 5 seconds glitchfall checks
+  them; when one is crossed the rain turns red for a few seconds and a line says why ("disk home 91% full"), whatever is
+  open. It says it once, and again only after the value has come back down. `glitchfall --alerts` shows the readings.
 
 An old `~/.config/cmatrix/` config is copied over on the first start.
 
@@ -132,6 +136,7 @@ glitchfall -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup
  -M message  a message in the middle of the screen
  -P, --plugin name  start with a plugin open
  --scenes, --themes  list the scenes or the preset themes and exit
+ --alerts  show what the alerts read now and exit
  --setup  interactive setup     -h  help     -V  version
 ```
 

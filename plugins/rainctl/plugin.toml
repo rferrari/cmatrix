@@ -2,3 +2,17 @@ name = "rainctl"
 description = "scenes: cpu gpu traffic memory gauges all aqua pioneer"
 key = "k"
 morph = "instant"
+
+# The scenes, in help order: name = "key label [words...]".
+# key: the letter after ctrl+g. label: its name on the help screen. words: typing one and Enter opens the scene.
+# glitchfall builds its keys, help line and typed words from this table; rainctl checks every name has a scene and
+# takes the words as old names (scene fish opens aqua). Rename a scene or move its key here only, then run make check.
+[scenes]
+cpu = "k cpu"
+gpu = "u gpu"
+traffic = "l traffic"
+memory = "m memory"
+gauges = "n gauges"
+all = "h all"
+aqua = "f aqua aqua fish"
+pioneer = "t mountains pioneer"

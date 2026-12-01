@@ -26,7 +26,7 @@ Full how-to: `.agents/skills/glitchfall-plugin/SKILL.md`. Protocol reference: `d
 4. Test by piping `key`/`quit` into `run` with `GLITCHFALL_ROWS=10` (see the skill), then `make start`.
 5. New plugins and `plugin.toml` changes need a glitchfall restart.
 
-rainctl scenes are classes in `SCENES` in `plugins/rainctl/run`: cpu, gpu, traffic, memory, gauges, all, aqua, pioneer. The skill explains how to add one.
+rainctl scenes are classes in `SCENES` in `plugins/rainctl/run`: cpu, gpu, traffic, memory, gauges, all, aqua, pioneer. Their keys, help labels and typed words are one table, `[scenes]` in `plugins/rainctl/plugin.toml`, read by both glitchfall and rainctl. The skill explains how to add one; `make check` checks the table, the classes and the docs agree.
 
 ## For agents: a new scene is a class, not a new program
 

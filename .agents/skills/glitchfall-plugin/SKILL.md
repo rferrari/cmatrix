@@ -84,7 +84,7 @@ Don't draw with box-drawing or ASCII lines. Draw with the theme's own characters
 
 ## Adding a scene to rainctl
 
-`plugins/rainctl/run` has `SCENES = [CPU, GPU, Traffic, Memory, Gauges, All, Aqua, Pioneer]`. glitchfall opens one with `ctrl+g` and a letter, which sends `scene <name>`; digits never switch scenes; space freezes. A scene is a class with `name`, `__init__(rows, cols, data)`, `step()` (advance one frame), `draw(canvas)`, `status()` (top-left text). `data` is the shared `Sampler` (CPU per core, network rates, `/proc/meminfo`, page alloc/free rates), resampled once a second. Append the class to `SCENES`; the key hint updates itself. Update the docstring at the top of the file and the rainctl line in `README.md`.
+`plugins/rainctl/run` has `SCENES = [CPU, GPU, Traffic, Memory, Gauges, All, Aqua, Pioneer]`. glitchfall opens one with `ctrl+g` and a letter, which sends `scene <name>`; digits never switch scenes; space freezes. A scene is a class with `name`, `__init__(rows, cols, data)`, `step()` (advance one frame), `draw(canvas)`, `status()` (top-left text). `data` is the shared `Sampler` (CPU per core, network rates, `/proc/meminfo`, page alloc/free rates), resampled once a second. Append the class to `SCENES` and add one line to the `[scenes]` table in `plugins/rainctl/plugin.toml` (`name = "key label [words...]"`): glitchfall takes the `ctrl+g` letter, the help line and the typed words from there, so nothing changes in the C code. Pick a free key (`glitchfall --scenes` lists the taken ones). Add the key to `README.md`, `docs/GUIDE.md` and `docs/glitchfall.1`; `make check` fails until all three have it.
 
 ## Testing without glitchfall
 

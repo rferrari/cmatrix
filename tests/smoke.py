@@ -46,7 +46,10 @@ def load(path, name):
     loader = importlib.machinery.SourceFileLoader(name, path)
     spec = importlib.util.spec_from_loader(name, loader)
     mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    try:
+        loader.exec_module(mod)
+    except SystemExit as e:  # rainctl exits when plugin.toml and its scenes differ
+        raise RuntimeError(str(e.code)) from None
     return mod
 
 
@@ -168,7 +171,13 @@ def main():
     print(f"glitchfall smoke test, HOME={HOME}")
     check_compile()
     check_binary()
-    check_rainctl()
+    try:
+        check_rainctl()
+    except RuntimeError as e:
+        fail(f"rainctl does not start: {e}")
+        print(f"\nFAILED: {len(failures)} failure(s)")
+        shutil.rmtree(HOME, ignore_errors=True)
+        return 1
     check_plugin("props", ["size 30 100", "theme matrix"], "end")
     check_plugin("sysmon", ["size 30 100", "theme matrix"], "end")
     for extra in CHECKS:
@@ -178,7 +187,31 @@ def main():
     return 1 if failures else 0
 
 
-CHECKS = []  # later steps add checks here
+def check_scene_table():
+    """glitchfall and rainctl read the same [scenes] table, and every scene key is in the README, GUIDE and man page"""
+    mod = load(os.path.join(PLUGINS, "rainctl", "run"), "rainctl_table")
+    table = mod.SCENE_TABLE
+    r = subprocess.run([BINARY, "--scenes"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    seen = {}
+    for line in r.stdout.splitlines():
+        f = line.split()
+        seen[f[0]] = (f[1], f[2], f[3:])
+    if seen != table:
+        fail(f"glitchfall --scenes differs from rainctl's table: {seen} vs {table}")
+    else:
+        ok(f"glitchfall and rainctl read the same {len(table)} scenes")
+    docs = {name: open(os.path.join(ROOT, name), encoding="utf-8").read()
+            for name in ("README.md", "docs/GUIDE.md", "docs/glitchfall.1")}
+    for scene, (key, label, words) in table.items():
+        missing = [n for n, text in docs.items()
+                   if (f'.I "{key}"' if n.endswith(".1") else f"`{key}`") not in text]
+        if missing:
+            fail(f"scene {scene}: key {key} missing from {', '.join(missing)}")
+    ok("every scene key is in the README, GUIDE and man page") if not any(
+        f.startswith("scene ") for f in failures) else None
+
+
+CHECKS = [check_scene_table]  # later steps add checks here
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1043,6 +1043,62 @@ typedef struct {
 static plugin_t plugins[MAX_PLUGINS];
 static int num_plugins = 0;
 
+/* rainctl's scenes, read from the [scenes] table of its plugin.toml: one line per scene,
+ * name = "key label [words...]". The ctrl+g letters, the help screen's scenes lines and the words you can type all come
+ * from here, so renaming a scene or moving its key is one line in that file. */
+#define MAX_SCENES 16
+#define MAX_SCENE_WORDS 4
+typedef struct {
+    char name[24];
+    char label[24];
+    char words[MAX_SCENE_WORDS][16]; /* Typed and Enter opens the scene */
+    int nwords;
+    int key;
+} scene_t;
+static scene_t scenes[MAX_SCENES];
+static int num_scenes = 0;
+
+static void scenes_load(toml_kv_t *t) {
+    num_scenes = 0;
+    for (; t && num_scenes < MAX_SCENES; t = t->next) {
+        if (strncmp(t->k, "scenes.", 7) != 0 || !t->v || t->v->type != TOML_STR) continue;
+        scene_t *sc = &scenes[num_scenes];
+        memset(sc, 0, sizeof(*sc));
+        snprintf(sc->name, sizeof(sc->name), "%s", t->k + 7);
+        char buf[128], *save = NULL;
+        snprintf(buf, sizeof(buf), "%s", t->v->s);
+        char *tok = strtok_r(buf, " ", &save);
+        if (!tok || strlen(tok) != 1) continue; /* Needs a one-letter key */
+        sc->key = (unsigned char) tok[0];
+        tok = strtok_r(NULL, " ", &save);
+        snprintf(sc->label, sizeof(sc->label), "%s", tok ? tok : sc->name);
+        while ((tok = strtok_r(NULL, " ", &save)) && sc->nwords < MAX_SCENE_WORDS)
+            snprintf(sc->words[sc->nwords++], sizeof(sc->words[0]), "%s", tok);
+        num_scenes++;
+    }
+}
+
+static const scene_t *scene_by_key(int k) {
+    for (int i = 0; i < num_scenes; i++)
+        if (scenes[i].key == k) return &scenes[i];
+    return NULL;
+}
+
+static const scene_t *scene_by_word(const char *word) {
+    for (int i = 0; i < num_scenes; i++)
+        for (int w = 0; w < scenes[i].nwords; w++)
+            if (strcmp(scenes[i].words[w], word) == 0) return &scenes[i];
+    return NULL;
+}
+
+/* Whether buf (what was typed) ends with word, ignoring case */
+static int ends_with_word(const char *buf, const char *word) {
+    size_t n = strlen(buf), k = strlen(word), i;
+    if (n < k) return 0;
+    for (i = 0; i < k && tolower((unsigned char) buf[n - k + i]) == word[i]; i++) {}
+    return i == k;
+}
+
 static struct {
     int idx;         /* Running plugin, -1 for none */
     pid_t pid;
@@ -1088,11 +1144,9 @@ static void rain_anim_trigger(const char *buf) {
         word[i] = tolower(buf[i]);
     word[i] = '\0';
 
-    if (strcmp(word, "aqua") == 0 || strcmp(word, "fish") == 0) {
-        rainctl_scene("aqua");
-        return;
-    } else if (strcmp(word, "pioneer") == 0) {
-        rainctl_scene("pioneer");
+    const scene_t *sc = scene_by_word(word);
+    if (sc) {
+        rainctl_scene(sc->name);
         return;
     } else if (strcmp(word, "wave") == 0) {
         rain_anim_type = 1;
@@ -1144,11 +1198,12 @@ static void plugin_scan_dir(const char *base) {
         snprintf(p->desc, sizeof(p->desc), "%s", toml_get_str(t, "description", ""));
         p->progressive = strcmp(toml_get_str(t, "morph", "progressive"), "instant") != 0;
         int k = cmdkey_parse(toml_get_str(t, "key", ""));
+        if (strcmp(p->name, "rainctl") == 0) scenes_load(t);
         toml_free(t);
 
         p->key = 0;
         p->note[0] = '\0';
-        if (k > 0 && strchr("?/qRgvhulmnft0123456789", k)) { /* k stays rainctl's own key */
+        if (k > 0 && strchr("?/qRgv0123456789", k)) { /* Built-in commands; scene keys are checked after the scan */
             snprintf(p->note, sizeof(p->note), "key %c is a built-in command", k);
         } else if (k > 0) {
             for (int i = 0; i < num_plugins; i++)
@@ -1182,6 +1237,12 @@ static void plugin_scan(void) {
             plugin_scan_dir(base);
         }
     }
+    /* A scene's letter belongs to the scene; rainctl may share one (its own key opens its first scene) */
+    for (int i = 0; i < num_plugins; i++)
+        if (plugins[i].key && strcmp(plugins[i].name, "rainctl") != 0 && scene_by_key(plugins[i].key)) {
+            snprintf(plugins[i].note, sizeof(plugins[i].note), "key %c opens a rainctl scene", plugins[i].key);
+            plugins[i].key = 0;
+        }
     qsort(plugins, num_plugins, sizeof(plugins[0]), plugin_cmp);
 }
 
@@ -1378,24 +1439,23 @@ static void plugin_send_key(int k) { (void) k; }
 static void rainctl_scene(const char *scene) { (void) scene; flash_msg("plugins need a POSIX system"); }
 #endif
 
-/* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. aqua (or fish) opens the aquarium;
- * pioneer opens the pioneer trek; stop, start, rain and clear close the plugin, back to the rain (adam: typing them in a scene did nothing). */
+/* Enter while a plugin is open: its letters went to the plugin, so look at the last word typed. A scene's words (from
+ * rainctl's plugin.toml, e.g. aqua, fish, pioneer) open that scene; stop, start, rain and clear close the plugin, back to
+ * the rain (adam: typing them in a scene did nothing). */
 static void plugin_word(const char *buf) {
-    static const char *const words[] = {"aqua", "stop", "start", "rain", "clear", "pioneer", "fish"};
-    size_t n = strlen(buf);
-    for (size_t w = 0; w < sizeof(words) / sizeof(words[0]); w++) {
-        size_t k = strlen(words[w]), i;
-        if (n < k) continue;
-        for (i = 0; i < k && tolower((unsigned char) buf[n - k + i]) == words[w][i]; i++) {}
-        if (i < k) continue;
-        if (w == 0 || w == 6) rainctl_scene("aqua");
-        else if (w == 5) rainctl_scene("pioneer");
-        else {
+    static const char *const words[] = {"stop", "start", "rain", "clear"};
+    for (int i = 0; i < num_scenes; i++)
+        for (int w = 0; w < scenes[i].nwords; w++)
+            if (ends_with_word(buf, scenes[i].words[w])) {
+                rainctl_scene(scenes[i].name);
+                return;
+            }
+    for (size_t w = 0; w < sizeof(words) / sizeof(words[0]); w++)
+        if (ends_with_word(buf, words[w])) {
             plugin_stop();
-            if (w == 4) clear_screen = 1;
+            if (w == 3) clear_screen = 1;
+            return;
         }
-        return;
-    }
 }
 
 /* One glyph of the active character set, stable for a few frames per cell */
@@ -1621,20 +1681,33 @@ static void plugin_toggle(int idx) {
 /* Help box. Every line stays under 64 characters: the box is erased from a 64-character copy of its lines, and a
  * longer line left a piece of the border behind. Fits the 10-row band: 6 lines plus the frame. */
 static int command_help(const char **lines, char store[][64], int max) {
-    static const char *top[] = {
-        " glitchfall: the command key, then",
-        "",
-        " scenes   k cpu  u gpu  l traffic  m memory",
-        "          n gauges  h all  f aqua  t mountains",
-        " rain     1 prev  2 next  3 density  4 adaptive",
-    };
-    int roomy = LINES >= 14; /* Inline band (10 rows): no blank spacer lines */
+    int roomy = LINES >= 14; /* Small terminal: no blank spacer lines */
     int n = 0;
-    for (int i = 0; i < (int) (sizeof(top) / sizeof(top[0])) && n < max; i++)
-        if (roomy || top[i][0]) lines[n++] = top[i];
+    if (n < max) lines[n++] = " glitchfall: the command key, then";
+    if (roomy && n < max) lines[n++] = "";
+
+    /* rainctl's scenes, from its plugin.toml, wrapped under one label */
+    char line[64], item[48];
+    snprintf(line, sizeof(line), " scenes  ");
+    for (int i = 0; i < num_scenes && n < max - 1; i++) {
+        snprintf(item, sizeof(item), "%c %s", scenes[i].key, scenes[i].label);
+        if (strlen(line) + 2 + strlen(item) > 50) {
+            snprintf(store[n], 64, "%s", line);
+            lines[n] = store[n];
+            n++;
+            snprintf(line, sizeof(line), "         ");
+        }
+        size_t used = strlen(line);
+        snprintf(line + used, sizeof(line) - used, "%s%s", line[used - 1] == ' ' ? " " : "  ", item);
+    }
+    if (num_scenes && n < max) {
+        snprintf(store[n], 64, "%s", line);
+        lines[n] = store[n];
+        n++;
+    }
+    if (n < max) lines[n++] = " rain     1 prev  2 next  3 density  4 adaptive  v speed";
 
     /* Plugins with their own key, wrapped under one label (rainctl's key is the scenes line's k) */
-    char line[64], item[48];
     snprintf(line, sizeof(line), " plugins ");
     for (int i = 0; i <= num_plugins && n < max - 1; i++) {
         if (i < num_plugins && (!plugins[i].key || strcmp(plugins[i].name, "rainctl") == 0)) continue;
@@ -1749,14 +1822,11 @@ static void command_run(int k) {
         return;
     }
     /* rainctl scenes: letters only, digits never switch scenes */
-    case 'k': rainctl_scene("cpu"); return;
-    case 'u': rainctl_scene("gpu"); return;
-    case 'l': rainctl_scene("traffic"); return;
-    case 'm': rainctl_scene("memory"); return;
-    case 'n': rainctl_scene("gauges"); return;
-    case 'h': rainctl_scene("all"); return;
-    case 'f': rainctl_scene("aqua"); return;
-    case 't': rainctl_scene("pioneer"); return; /* t: the mountains (adam) */
+    }
+    const scene_t *sc = scene_by_key(k); /* rainctl's scenes, from its plugin.toml */
+    if (sc) {
+        rainctl_scene(sc->name);
+        return;
     }
     for (int i = 0; i < num_plugins; i++)
         if (plugins[i].key == k) {
@@ -1915,6 +1985,7 @@ int main(int argc, char *argv[]) {
         {"plugin", required_argument, 0, 'P'},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'V'},
+        {"scenes", no_argument, 0, 1001}, /* For make check: the scene table glitchfall read */
         {0, 0, 0, 0}
     };
 
@@ -1929,6 +2000,14 @@ int main(int argc, char *argv[]) {
         case 'P':
             start_plugin = optarg;
             break;
+        case 1001: /* --scenes: name, key, label and words of each rainctl scene, as glitchfall read them */
+            plugin_scan();
+            for (int i = 0; i < num_scenes; i++) {
+                printf("%s %c %s", scenes[i].name, scenes[i].key, scenes[i].label);
+                for (int w = 0; w < scenes[i].nwords; w++) printf(" %s", scenes[i].words[w]);
+                printf("\n");
+            }
+            exit(EXIT_SUCCESS);
         case 's':
             screensaver = 1;
             break;

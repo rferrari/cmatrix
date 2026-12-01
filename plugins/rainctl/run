@@ -1434,6 +1434,35 @@ All.KINDS = list(SCENES)  # ALL stacks the data scenes, not the aquarium or the 
 SCENES += [All, Aqua, Pioneer]
 
 
+def scene_table(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin.toml")):
+    """The [scenes] table of plugin.toml: {name: (key, label, [words])}, in file order. glitchfall reads the same table
+    for its ctrl+g letters, help line and typed words."""
+    table, inside = {}, False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("["):
+                inside = line == "[scenes]"
+                continue
+            if inside and "=" in line:
+                name, value = (part.strip() for part in line.split("=", 1))
+                fields = value.strip('"').split()
+                table[name] = (fields[0], fields[1] if len(fields) > 1 else name, fields[2:])
+    return table
+
+
+SCENE_TABLE = scene_table()
+_missing = set(SCENE_TABLE) - {s.name for s in SCENES}
+_unlisted = {s.name for s in SCENES} - set(SCENE_TABLE)
+if _missing or _unlisted:
+    sys.exit(f"rainctl: plugin.toml [scenes] and SCENES differ: no class for {sorted(_missing)}, "
+             f"not listed {sorted(_unlisted)}")
+# Words that aren't scene names are old names: `scene fish` opens aqua
+OLD_NAMES = {w: name for name, (_, _, words) in SCENE_TABLE.items() for w in words if w not in SCENE_TABLE}
+
+
 def main():
     rows = int(os.environ.get("GLITCHFALL_ROWS", "24"))
     cols = int(os.environ.get("GLITCHFALL_COLS", "80"))
@@ -1463,8 +1492,7 @@ def main():
                 elif words[0] == "theme" and len(words) == 2:
                     GLYPHS.set_theme(words[1])
                 elif words[0] == "scene" and len(words) == 2:
-                    if words[1] == "fish":  # the old name
-                        words[1] = "aqua"
+                    words[1] = OLD_NAMES.get(words[1], words[1])  # an old name, like fish for aqua
                     names = [s.name for s in SCENES]
                     if words[1] in names:
                         # Build it now, so a key in the same read (space) reaches the new scene, and start unfrozen

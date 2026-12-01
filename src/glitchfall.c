@@ -283,6 +283,7 @@ void usage(void) {
     printf(" -t [tty]: Set tty to use\n");
     printf(" --setup: Run interactive setup to configure default settings\n");
     printf(" -P, --plugin [name]: Start with a plugin open, e.g. --plugin sysmon\n");
+    printf(" --scenes, --themes: List rainctl's scenes or the preset themes and exit (used by plugins and make check)\n");
 }
 
 void version(void) {
@@ -1302,6 +1303,9 @@ static void plugin_start(int idx) {
         snprintf(num, sizeof(num), "%d", LINES); setenv("GLITCHFALL_ROWS", num, 1);
         snprintf(num, sizeof(num), "%d", COLS); setenv("GLITCHFALL_COLS", num, 1);
         setenv("GLITCHFALL_THEME", theme_name ? theme_name : "matrix", 1);
+        char self_exe[PATH_MAX];
+        ssize_t sn = readlink("/proc/self/exe", self_exe, sizeof(self_exe) - 1);
+        if (sn > 0) { self_exe[sn] = '\0'; setenv("GLITCHFALL_EXE", self_exe, 1); } /* props asks it for --themes */
         execl("./run", "run", (char *) NULL);
         _exit(127);
     }
@@ -1986,6 +1990,7 @@ int main(int argc, char *argv[]) {
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'V'},
         {"scenes", no_argument, 0, 1001}, /* For make check: the scene table glitchfall read */
+        {"themes", no_argument, 0, 1002}, /* The preset themes, for plugins/props and make check */
         {0, 0, 0, 0}
     };
 
@@ -2007,6 +2012,13 @@ int main(int argc, char *argv[]) {
                 for (int w = 0; w < scenes[i].nwords; w++) printf(" %s", scenes[i].words[w]);
                 printf("\n");
             }
+            exit(EXIT_SUCCESS);
+        case 1002: /* --themes: one preset per line, name color bold classic rainbow lambda update_delay density */
+            for (size_t i = 0; i < NUM_THEMES; i++)
+                if (themes[i].color >= 0) /* custom has no values of its own */
+                    printf("%s %d %d %d %d %d %d %d\n", themes[i].name, themes[i].color, themes[i].bold,
+                           themes[i].classic, themes[i].rainbow, themes[i].lambda, themes[i].update_delay,
+                           themes[i].density);
             exit(EXIT_SUCCESS);
         case 's':
             screensaver = 1;

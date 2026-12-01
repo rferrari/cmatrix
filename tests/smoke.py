@@ -16,6 +16,7 @@ import importlib.machinery
 import importlib.util
 import os
 import py_compile
+import re
 import select
 import shutil
 import subprocess
@@ -211,7 +212,43 @@ def check_scene_table():
         f.startswith("scene ") for f in failures) else None
 
 
-CHECKS = [check_scene_table]  # later steps add checks here
+def check_props_presets():
+    """props takes its presets from glitchfall --themes (no copy of its own), and copying a preset to custom keeps
+    every value of it"""
+    run = os.path.join(PLUGINS, "props", "run")
+    src = open(run, encoding="utf-8").read()
+    if "PRESETS = {" in src:
+        fail("props keeps its own PRESETS table; it should read glitchfall --themes")
+    r = subprocess.run([BINARY, "--themes"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    themes = {f[0]: [int(v) for v in f[1:]] for f in (l.split() for l in r.stdout.splitlines()) if len(f) == 8}
+    if "neon" not in themes:
+        fail("glitchfall --themes has no neon")
+        return
+    cfg_dir = os.path.join(HOME, ".config", "glitchfall")
+    os.makedirs(cfg_dir, exist_ok=True)
+    cfg = os.path.join(cfg_dir, "glitchfall.toml")
+    with open(cfg, "w") as f:
+        f.write('[general]\ntheme = "neon"\n')
+    env = dict(ENV, GLITCHFALL_EXE=BINARY)
+    p = subprocess.Popen([run], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+    try:  # down to "speed", then one step up: props switches to custom, starting from neon's look
+        p.communicate(b"size 30 100\ntheme neon\nkey k\nkey l\nquit\n", timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        fail("props did not quit")
+        return
+    got = dict(re.findall(r'^(\w+) = "?([^"\n]*)"?$', open(cfg).read(), re.M))
+    color, bold, classic, rainbow, lam, delay, _ = themes["neon"]
+    want = {"theme": "custom", "color": str(color), "bold": str(bold), "classic": str(classic),
+            "rainbow": str(rainbow), "lambda": str(lam), "update_delay": str(delay + 2)}
+    wrong = {k: (got.get(k), v) for k, v in want.items() if got.get(k) != v}
+    if wrong:
+        fail(f"props: neon copied to custom wrong (got, want): {wrong}")
+    else:
+        ok("props: presets come from glitchfall, and neon copies to custom with every value")
+
+
+CHECKS = [check_scene_table, check_props_presets]  # later steps add checks here
 
 if __name__ == "__main__":
     sys.exit(main())

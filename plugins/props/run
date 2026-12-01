@@ -15,6 +15,7 @@ Canvas protocol (see docs/PLUGINS.md): one `row` line per screen row, then `end`
 import os
 import re
 import select
+import subprocess
 import sys
 import time
 
@@ -30,21 +31,35 @@ HEX = "0123456789ABCDEF"
 
 COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 CHARSETS = ["latin", "katakana", "hex"]
-# Preset looks, copied from themes[] in src/glitchfall.c (keep in sync):
-# name: (color, bold, classic, lambda, update_delay)
-PRESETS = {
-    "matrix": (2, 0, 1, 0, 0, 14),
-    "hacker": (2, 1, 2, 0, 0, 12),
-    "neon": (6, 1, 0, 1, 1, 12),
-    "retro": (3, 0, 0, 0, 0, 20),
-    "ghost": (7, 0, 0, 0, 0, 20),
-    "fire": (1, 1, 0, 0, 0, 12),
-    "ice": (4, 0, 0, 0, 1, 16),
-    "pulse": (7, 0, 0, 0, 0, 20),
-    "cycle": (2, 0, 1, 0, 0, 14),
-}
+LOOK = ("color", "bold", "classic", "rainbow", "lambda", "update_delay")
+
+
+def glitchfall_exe():
+    """The glitchfall binary that started us: GLITCHFALL_EXE (set by glitchfall), else the one next to plugins/"""
+    exe = os.environ.get("GLITCHFALL_EXE")
+    if exe and os.access(exe, os.X_OK):
+        return exe
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "glitchfall")
+    return here if os.access(here, os.X_OK) else "glitchfall"
+
+
+def load_presets():
+    """Preset looks from glitchfall itself (glitchfall --themes), so props never keeps its own copy of themes[]:
+    name: (color, bold, classic, rainbow, lambda, update_delay), in LOOK order"""
+    presets = {}
+    try:
+        out = subprocess.run([glitchfall_exe(), "--themes"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 7:
+            presets[f[0]] = tuple(int(v) for v in f[1:7])
+    return presets or {"matrix": (2, 0, 1, 0, 0, 14)}  # glitchfall not found: the default look only
+
+
+PRESETS = load_presets()
 THEMES = list(PRESETS) + ["custom"]
-LOOK = ("color", "bold", "classic", "lambda")
 
 
 class Setting:
@@ -77,9 +92,11 @@ class Setting:
 ONOFF = [(0, "off"), (1, "on")]
 SETTINGS = [
     Setting("theme", "theme", choices=[(t, t) for t in THEMES]),
+    Setting("update_delay", "speed", lo=4, hi=40, step=2, look=True, note="x10 ms, lower is faster"),
     Setting("color", "color", choices=list(enumerate(COLORS)), look=True),
     Setting("classic", "characters", choices=list(enumerate(CHARSETS)), look=True),
     Setting("bold", "bold", choices=[(0, "off"), (1, "some"), (2, "all")], look=True),
+    Setting("rainbow", "rainbow", choices=ONOFF, look=True),
     Setting("lambda", "lambda", choices=ONOFF, look=True),
     Setting("adaptive", "adaptive", choices=ONOFF, note="slow down under load"),
     Setting("command_key", "command key", note="change it in --setup"),

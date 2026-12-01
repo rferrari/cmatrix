@@ -131,6 +131,7 @@ glitchfall -[aAbBcfhlsmVxk] [-u delay] [-C color] [-t tty] [-M message] [--setup
  -C color  rain colour (default green)
  -M message  a message in the middle of the screen
  -P, --plugin name  start with a plugin open
+ --scenes, --themes  list the scenes or the preset themes and exit
  --setup  interactive setup     -h  help     -V  version
 ```
 

@@ -43,7 +43,7 @@ Press the command key (`ctrl+g` by default), then one more key.
 | `f` | Aqua, the fish; busy processes (over 10% of a core) swim by as fish that grow with their CPU use |
 | `t` | The pioneer trek (the mountains) |
 | `b` | Fire: a campfire, the flame is the battery and the sparks the CPU's heat |
-| `a` | Agents: one figure per coding agent, walking while it works |
+| `a` | Agents: one little monster per coding agent (colour = program, label = project), stomping while it works |
 | `p` `j` | Plugins: props (settings and profiles), system monitor |
 
 Only these letters switch scenes; the digits never do. Switching washes the old scene out: a curtain of bright rain falls

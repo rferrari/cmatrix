@@ -1,11 +1,11 @@
 """rainctl scene: the coding agents at work.
 
-One figure per running agent session (Claude Code, Hermes, Codex, OpenCode, Gemini, aider, pioneer...): it walks while
-its process is busy and sits when it waits, with its project (the folder it runs in) under it. Which programs count is
-the `agents` setting in ~/.config/glitchfall/glitchfall.toml, a space-separated list of program names.
+One little monster per running agent session (Claude Code, Hermes, Codex, OpenCode, Gemini, aider, pioneer...): its
+colour says the program and the label under it its project (the folder it runs in); it stomps while its process is
+busy and sleeps when it waits. Which programs count is the `agents` setting in ~/.config/glitchfall/glitchfall.toml,
+a space-separated list of program names.
 """
 
-import math
 import os
 import random
 import re
@@ -91,7 +91,8 @@ class Agents:
             if a is None:
                 rng = random.Random(pid)
                 a = self.agents[pid] = {"kind": kind, "project": project, "x": rng.uniform(4, max(5, self.cols - 6)),
-                                        "dir": rng.choice((-1, 1)), "color": COLORS[pid % len(COLORS)]}
+                                        "dir": rng.choice((-1, 1)),
+                                        "color": COLORS[self.names.index(kind) % len(COLORS)]}  # colour = the program
             a["cpu"] = self.data.proc_cpu.get(pid, 0.0)
             a["busy"] = a["cpu"] > self.WORKING
 
@@ -102,15 +103,21 @@ class Agents:
         for a in self.agents.values():
             if a["busy"]:
                 a["x"] += a["dir"] * (0.3 + min(1.0, a["cpu"] / 100))
-                if a["x"] < 2 or a["x"] > self.cols - 4:
+                if a["x"] < 2 or a["x"] > self.cols - 6:
                     a["dir"] = -a["dir"]
+        # one lane: nudge neighbours apart so monsters don't pile up
+        order = sorted(self.agents.values(), key=lambda a: a["x"])
+        gap = max(6, min(15, (self.cols - 10) // max(1, len(order) - 1)))
+        for l, r in zip(order, order[1:]):
+            d = r["x"] - l["x"]
+            if d < gap:
+                push = (gap - d) / 2
+                l["x"] = max(2, l["x"] - push)
+                r["x"] = min(self.cols - 6, r["x"] + push)
 
     def lanes(self):
-        """The ground rows the figures stand on: one lane per 6 agents, spread over the screen"""
-        n = max(1, math.ceil(len(self.agents) / 6))
-        n = min(n, max(1, (self.rows - 2) // 6))
-        step = (self.rows - 2) // n
-        return [1 + step * (i + 1) - 2 for i in range(n)]
+        """The ground row the figures stand on: every agent on one lane"""
+        return [self.rows - 3]
 
     def draw(self, c):
         if not self.rain:
@@ -122,20 +129,19 @@ class Agents:
             for x in range(self.cols):
                 c.glyph(y + 1, x, self.tick, "y", period=20)
         for i, (pid, a) in enumerate(sorted(self.agents.items())):
-            ground = lanes[min(len(lanes) - 1, i // 6)]
+            ground = lanes[0]
             x = int(a["x"])
-            if a["busy"]:  # walking: legs swing
-                legs = "/ \\" if (self.tick // 2) % 2 else " | "
-                body = ("/|\\", legs)
-            else:          # sitting: knees out, waiting
-                body = ("-|-", "_/ " if a["dir"] > 0 else " \\_")
-            rows = (" o ",) + body
+            if a["busy"]:  # stomping: feet swing, horns up
+                feet = "d   b" if (self.tick // 2) % 2 else "  d b"
+                rows = (" ^ ^ ", "(o o)", "<###>", feet)
+            else:          # asleep: horns down, snoring, feet tucked
+                rows = (" - - ", "(~ ~)", "<###>", "\\___/")
             for dy, line in enumerate(rows):
                 for dx, ch in enumerate(line):
                     if ch != " ":
-                        c.put(ground - 3 + dy, x + dx, ch, "W" if dy == 0 and a["busy"] else a["color"])
-            label = f"{a['kind']}:{a['project']}"[:14]
-            c.text(ground - 4, max(0, x + 1 - len(label) // 2), label, a["color"] if a["busy"] else "t", opaque=False)
+                        c.put(ground - len(rows) + dy, x + dx, ch, a["color"])
+            label = a["project"][:14]
+            c.text(ground - len(rows) - 1, max(0, x + 2 - len(label) // 2), label, a["color"], opaque=False)
         if not self.agents and self.rows > 4:
             msg = "no agents running (" + " ".join(self.names) + ")"
             c.text(self.rows // 2, max(0, (self.cols - len(msg)) // 2), msg[:self.cols], "t")
